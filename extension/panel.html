@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ContextBridge</title>
+  <link rel="stylesheet" href="panel.css">
+  <script type="module" src="panel.js"></script>
+</head>
+<body>
+  <header>
+    <div><h1>ContextBridge</h1><span class="subtitle">Codex · Page only</span></div>
+    <button type="button" id="reset">New chat</button>
+  </header>
+  <main id="transcript" aria-label="Conversation"></main>
+  <form id="composer">
+    <p id="status" role="status"></p>
+    <div id="context" role="status" aria-atomic="true">
+      <strong id="context-source">Page context</strong>
+      <span id="context-text">Checking the current tab…</span>
+    </div>
+    <label for="question">Ask about this page</label>
+    <textarea id="question" rows="3" maxlength="4000" required aria-describedby="shortcuts" placeholder="What would you like to know?"></textarea>
+    <p class="note">Sending shares your question and the current selection or visible text with Codex.</p>
+    <div class="settings">
+      <label>Model<select id="model" aria-describedby="model-status" disabled><option>Default model</option></select></label>
+      <label>Effort<select id="effort" aria-describedby="model-status" disabled><option>Default effort</option></select></label>
+    </div>
+    <p id="model-status" class="note" role="status" hidden></p>
+    <div class="controls">
+      <span id="shortcuts">Enter to send · Shift+Enter for a new line</span>
+      <button type="button" id="cancel" hidden>Cancel</button>
+      <button type="submit" id="send" aria-keyshortcuts="Enter Meta+Enter Control+Enter">Send</button>
+    </div>
+  </form>
+</body>
+</html>

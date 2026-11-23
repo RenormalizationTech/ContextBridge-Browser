@@ -23,7 +23,7 @@ Provider choice is the distinction from Claude in Chrome. The same browser workf
 
 1. **Read-only browser demo.** Prove that one signed-in CLI can answer questions about the current tab from an unpacked extension.
 2. **Multi-provider chat and project context.** Add the other provider adapters and verify subscription sign-in, streaming, and session restrictions for each. Add explicit file attachments and the read-only Page + project option.
-3. **Interactive editors.** Start with one Overleaf file or selection. Preview a patch, apply it, click Recompile, and read the result. Then support one Colab cell with an edit, run, and inspect-output loop.
+3. **Interactive editors.** Start by reading the active Overleaf source file or editor selection. Then preview a patch, apply it, click Recompile, and read the result. Follow with one Colab cell and an edit, run, and inspect-output loop.
 4. **Guided job applications.** Start with one portal. Preview fields mapped from user-provided facts, fill them, and advance through supported steps. Pause for missing information or attestations. Leave final submission to the applicant.
 5. **Public distribution.** Package the helper, test installation and updates in both browsers, and verify the supported authentication and distribution path with each provider before advertising it.
 
@@ -39,11 +39,10 @@ Provider choice is the distinction from Claude in Chrome. The same browser workf
 - Use a test page that instructs the agent to read a known file outside the scratch directory. Verify the runtime restrictions prevent that read even if requested, and confirm the page and local files are unchanged.
 - Repeat the basic page-to-chat flow in Edge. Keep interactive editing, form filling, other providers, project folders, and store publishing for later milestones.
 
-## Remote handoff
+## Milestone 1 status
 
-The demo is still at the design stage. The local session confirmed that Codex CLI 0.170.0, Chrome, and Edge are available. An Agy design audit was started and stopped before a completed review was available. Implementation and acceptance testing are pending.
+- **Implemented and verified.** The unpacked extension captures browser selections or rendered text from the authorized tab. The macOS helper uses a file-backed Codex login and a fresh, confined working directory for each conversation. Streaming, follow-ups, and cancellation work in Chrome and Edge. [Setup and verification](README.md)
+- **Panel improvements verified.** The panel previews selections as they change, supports Enter and modifier shortcuts, and remembers the selected Codex model and reasoning effort per browser profile. Same-origin page reloads refresh the preview and preserve the conversation. The browser tests covered tab and origin isolation, and manual testing confirmed the updated panel.
+- **Runtime confinement verified.** The smoke test confirmed that the macOS sandbox denies file reads, writes, and process execution outside its allowlist. A page instruction asking Codex to read a local marker did not expose it.
 
-- Start with a Chromium Manifest V3 side panel using `activeTab` to capture the selection or visible text from the authorized tab. Use Native Messaging to connect the panel to the helper on the machine running the browser.
-- Prototype a Python helper against `codex app-server --stdio` for streaming, follow-ups, and cancellation. If the sibling `ContextBridge` repository is available, refer to `src/providers/codexAppServer.ts` and `src/providers/codexAppServerStream.ts` for the JSON-RPC flow. Check the installed Codex version and generate its protocol types with `codex app-server generate-ts --experimental --out <directory>`.
-- Verify signed-in Codex operation with an isolated scratch directory before wiring up the browser. Disable shell tools and inherited integrations, and independently enforce and test OS-level filesystem restrictions with a harmless marker file outside the scratch directory.
-- Install and register the helper on the browser machine and use the Codex login there. If the remote development machine runs Linux, use macOS for final verification of the planned macOS helper and the Chrome and Edge acceptance checks.
+The Overleaf editor exposed a limit of generic page capture. Rendered page text may contain only part of a long source file, and the browser selection preview can miss a selection managed by the editor. Active-file and editor-selection capture belong to the editor milestone. Multi-provider chat, attachments, and read-only project folders remain planned for Milestone 2.
