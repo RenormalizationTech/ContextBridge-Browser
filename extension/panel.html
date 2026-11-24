@@ -21,7 +21,11 @@
     </div>
     <label for="question">Ask about this page</label>
     <textarea id="question" rows="3" maxlength="4000" required aria-describedby="shortcuts" placeholder="What would you like to know?"></textarea>
-    <p class="note">Sending shares your question and the current selection or visible text with Codex.</p>
+    <label for="attachment">Attach one text file (optional)</label>
+    <input id="attachment" type="file" accept=".txt,.md,.markdown,.csv,.tsv,.json,.tex" aria-describedby="attachment-note">
+    <div id="attachment-info" hidden><span id="attachment-name"></span> <button id="attachment-remove" type="button">Remove</button></div>
+    <p id="attachment-note" class="note">UTF-8 text, up to 16 KiB. The file is sent with this message and may remain in the conversation until New chat.</p>
+    <p class="note">Sending shares your question, the current page text or selection, and any selected file with Codex.</p>
     <div class="settings">
       <label>Model<select id="model" aria-describedby="model-status" disabled><option>Default model</option></select></label>
       <label>Effort<select id="effort" aria-describedby="model-status" disabled><option>Default effort</option></select></label>

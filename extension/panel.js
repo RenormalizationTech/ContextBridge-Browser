@@ -1,3 +1,4 @@
+import { readAttachment, fitsNativeMessage, requireAttachmentSupport } from "./attachment.js";
 import { loadModels, setSettingsBusy, turnSettings } from "./models.js";
 import { installPreview, previewChannel } from "./page-preview.js";
 
@@ -11,17 +12,61 @@ const cancel = document.querySelector("#cancel");
 const reset = document.querySelector("#reset");
 const contextSource = document.querySelector("#context-source");
 const contextText = document.querySelector("#context-text");
+const fileInput = document.querySelector("#attachment");
+const fileInfo = document.querySelector("#attachment-info");
+const fileName = document.querySelector("#attachment-name");
+const fileRemove = document.querySelector("#attachment-remove");
 const panelWindow = chrome.windows.getCurrent().then((window) => window.id);
 const modelsReady = loadModels(host);
 const tabHint = "Click the ContextBridge toolbar icon on the tab you want to use.";
 
 let port;
+const connectionCapabilities = new WeakMap();
 let scope;
 let reply;
 let busy = false;
 let generation = 0;
 let preview;
 let previewVersion = 0;
+let attachment;
+let attachmentVersion = 0;
+let attachmentLoading = false;
+
+function clearAttachment() {
+  attachmentVersion += 1;
+  attachment = undefined;
+  attachmentLoading = false;
+  fileInput.value = "";
+  fileInfo.hidden = true;
+  fileName.textContent = "";
+}
+
+fileInput.addEventListener("change", () => { void loadAttachmentSelection(); });
+
+async function loadAttachmentSelection() {
+  const file = fileInput.files?.[0];
+  const version = ++attachmentVersion;
+  attachment = undefined;
+  fileInfo.hidden = true;
+  if (!file) { attachmentLoading = false; return; }
+  attachmentLoading = true;
+  status.textContent = "Reading attachment…";
+  try {
+    const result = await readAttachment(file);
+    if (version !== attachmentVersion) return;
+    attachment = result;
+    fileName.textContent = `${result.name} · ${file.size} bytes`;
+    fileInfo.hidden = false;
+    status.textContent = "";
+  } catch (error) {
+    if (version !== attachmentVersion) return;
+    fileInput.value = "";
+    status.textContent = error.message;
+  } finally {
+    if (version === attachmentVersion) attachmentLoading = false;
+  }
+}
+fileRemove.addEventListener("click", () => { clearAttachment(); status.textContent = ""; fileInput.focus(); });
 
 function renderBusy(active, canCancel = active) {
   busy = active;
@@ -29,10 +74,13 @@ function renderBusy(active, canCancel = active) {
   cancel.hidden = !canCancel;
   cancel.disabled = false;
   setSettingsBusy(active);
+  fileInput.disabled = active;
+  fileRemove.disabled = active;
 }
 
-function newChat(message = "") {
+function newChat(message = "", preserveAttachment = false) {
   generation += 1;
+  if (!preserveAttachment) clearAttachment();
   const previous = port;
   port = scope = reply = undefined;
   previous?.disconnect();
@@ -153,7 +201,9 @@ function connect() {
   const connection = chrome.runtime.connectNative(host);
   connection.onMessage.addListener((message) => {
     if (port !== connection) return;
-    if (message.type === "delta" && reply && !cancel.disabled) {
+    if (message.type === "capabilities" && message.attachment === "utf8-text-v1") {
+      connectionCapabilities.set(connection, true);
+    } else if (message.type === "delta" && reply && !cancel.disabled) {
       reply.append(message.text);
       status.textContent = "Codex is responding…";
       transcript.scrollTop = transcript.scrollHeight;
@@ -175,10 +225,31 @@ function connect() {
     port = undefined;
     status.textContent = error ? `Codex helper: ${error.message}` : "Codex helper disconnected.";
     if (reply && !reply.textContent) reply.textContent = status.textContent;
+    const wasResponding = Boolean(reply);
     reply = undefined;
-    renderBusy(false);
+    if (!busy || wasResponding) renderBusy(false);
   });
   return connection;
+}
+
+function negotiateAttachment(connection) {
+  return requireAttachmentSupport(() => new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => finish(reject), 5000);
+    function finish(callback, value) {
+      clearTimeout(timeout);
+      connection.onMessage.removeListener(onMessage);
+      connection.onDisconnect.removeListener(onDisconnect);
+      callback(value);
+    }
+    function onMessage(message) {
+      if (message?.type === "capabilities" || message?.type === "error") finish(resolve, message);
+    }
+    function onDisconnect() { finish(reject); }
+    connection.onMessage.addListener(onMessage);
+    connection.onDisconnect.addListener(onDisconnect);
+    try { connection.postMessage({ type: "hello" }); }
+    catch { finish(reject); }
+  }));
 }
 
 form.addEventListener("submit", async (event) => {
@@ -186,6 +257,9 @@ form.addEventListener("submit", async (event) => {
   const draft = question.value;
   const prompt = draft.trim().toWellFormed();
   if (busy || !prompt) return;
+  if (attachmentLoading) { status.textContent = "Wait for the attachment to finish loading."; return; }
+  const selectedAttachment = attachment;
+  const selectedVersion = attachmentVersion;
   let attempt = generation;
   renderBusy(true, false);
   status.textContent = "Preparing your question…";
@@ -196,16 +270,60 @@ form.addEventListener("submit", async (event) => {
     const settings = turnSettings();
     const { tabId, page } = await capture(tab);
     if (attempt !== generation) return;
-    if (scope && (scope.tabId !== tabId || scope.origin !== page.origin || !port)) {
+    if (scope && (scope.tabId !== tabId || scope.origin !== page.origin)) {
+      if (selectedAttachment) {
+        newChat("The page changed. Select the file again and resend.");
+        return;
+      }
       newChat();
       attempt = generation;
     }
+    if (scope && !port) {
+      // A disconnected helper lost the old conversation, but the page is unchanged.
+      newChat("", true);
+      attempt = generation;
+      renderBusy(true, false);
+    }
+    let attachmentConnection;
+    if (selectedAttachment) {
+      if (port) {
+        if (!connectionCapabilities.get(port)) {
+          throw new Error("This chat helper does not confirm attachment support. Start a new chat to attach a file.");
+        }
+        attachmentConnection = port;
+      } else {
+        attachmentConnection = connect();
+        port = attachmentConnection;
+        try {
+          await negotiateAttachment(attachmentConnection);
+        } catch (error) {
+          if (port === attachmentConnection) {
+            port = undefined;
+            attachmentConnection.disconnect();
+          }
+          throw error;
+        }
+      }
+      if (attempt !== generation) return;
+      if (selectedVersion !== attachmentVersion) throw new Error("The attachment changed. Select it again and resend.");
+      const current = await activeTab();
+      if (attempt !== generation) return;
+      if (selectedVersion !== attachmentVersion) throw new Error("The attachment changed. Select it again and resend.");
+      if (current?.id !== tabId || current.url !== tab.url) throw new Error("The active page changed. Send again.");
+      if (port !== attachmentConnection || !connectionCapabilities.get(attachmentConnection)) {
+        throw new Error("The attachment helper disconnected. Send again.");
+      }
+    }
     scope = { tabId, origin: page.origin };
-    port ??= connect();
-    port.postMessage({ type: "ask", question: prompt, page, ...settings });
-    appendMessage("You", prompt, `${page.source === "selection" ? "Selection" : "Page text"} · ${page.title || page.origin}`);
+    const request = { type: "ask", question: prompt, page, ...settings,
+      ...(selectedAttachment ? { attachment: selectedAttachment } : {}) };
+    if (!fitsNativeMessage(request)) throw new Error("The message is too large to send. Reduce the question or page selection.");
+    if (!selectedAttachment) port ??= connect();
+    port.postMessage(request);
+    appendMessage("You", prompt, `${page.source === "selection" ? "Selection" : "Page text"} · ${page.title || page.origin}${selectedAttachment ? ` · File: ${selectedAttachment.name}` : ""}`);
     reply = appendMessage("Codex", "");
     if (question.value === draft) question.value = "";
+    clearAttachment();
     renderBusy(true);
     status.textContent = "Waiting for Codex…";
   } catch (error) {
@@ -238,6 +356,7 @@ reset.addEventListener("click", () => {
 
 chrome.tabs.onActivated.addListener(async ({ windowId, tabId }) => {
   if (windowId !== await panelWindow) return;
+  clearAttachment();
   if (scope ? tabId !== scope.tabId : busy) newChat();
   void refreshPreview();
 });
@@ -249,6 +368,8 @@ chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
   if (scope?.tabId === tabId && (url || change.status === "complete") &&
       originOf(url) !== scope.origin) newChat();
   if (!tab.active) return;
+  // Navigation can revoke activeTab before the new URL becomes visible.
+  if (change.url || change.status === "loading") clearAttachment();
   if (change.status === "loading") clearPreview("Waiting for the page to load…");
   else void refreshPreview();
 });
