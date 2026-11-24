@@ -1,0 +1,29 @@
+# Prepared Claude Keychain status diagnostic
+
+This is a review artifact, **not an authorization to run it again**. Automatic approval review previously rejected direct read access to the login Keychain database because it exposes a broad credential store. The user reports one subsequently approved run returned `auth-status=not_logged_in` and `cleanup=owned_group_and_scratch_removed`; escaped descendants were unverified. Do not retry or bypass the prior rejection; any further execution requires an applicable approval decision.
+
+The script refuses before creating scratch or starting a process unless all three arguments are supplied. The following is a reviewable invocation, **not a command to execute now**:
+
+```sh
+python3 -B tests/claude_keychain_status_probe.py --run-status --allow-keychain-db-read --claude /absolute/path/to/claude
+```
+
+It would run only `claude auth status --json` in a private disposable working directory, with closed stdin and no prompt or model request. It uses a bounded response, a 12-second response deadline and fixed `logged_in`, `not_logged_in`, `unknown`, `output_limit` or transport categories. It discards stderr and never prints raw status, credentials, account details, environment values or exception messages. Status JSON is necessarily held briefly in process memory for classification; it is not written or copied to disk by the harness.
+
+The candidate macOS sandbox allows literal reads of `~/.claude.json`, `~/.claude/settings.json`, and `~/Library/Keychains/login.keychain-db`, plus the CLI executable, its allowed system runtime files and scratch. It denies other file contents and direct writes outside scratch; metadata remains available. It explicitly denies file reads under `~/Documents/ContextBridge`, the separate VS Code project. It permits fork and only the CLI, `/bin/sh` and `/usr/bin/security` executables, including their resolved executable paths. Network is denied. It permits only the `com.apple.securityd.xpc` and `com.apple.cfprefsd.daemon` Mach lookups; other Mach lookup is denied. Those two services and helper executables are candidates from prior checks, not proven minimum or sufficient allowances. The profile is not the same as the earlier general-Mach comparison, so its result alone would not isolate the database read as the cause.
+
+The optional `--general-mach-lookup` switch removes those two Mach lookup restrictions while keeping the other rules unchanged. Because the base profile is allow-by-default for Mach operations, this permits general Mach service lookup and broadens possible service interaction and side effects; it is not an isolation claim. It supports comparison with the reported selected-service run, but different execution time or external Keychain/service state can still affect the result. It does not authorize or perform a run by itself.
+
+An authorized run of the general-Mach option returned `auth-status=logged_in` and `cleanup=owned_group_and_scratch_removed; escaped_descendants_unverified`. The earlier user-reported selected-service run returned `not_logged_in`. This is evidence that general Mach lookup can matter in the tested configuration, but neither run observed which service was used, and external state may have changed. The difference does not prove that the database allowance was necessary or that this profile is safe for a model turn.
+
+The explicit `--safe-details` option reports only allowlisted login, method, provider and subscription categories, dropping all other fields. `--normal-baseline` uses the inherited environment with a disposable working directory and temporary directory, without the inner sandbox; normal CLI and service state may be read or changed. `--candidate-network` uses the current adapter environment and network-enabled candidate profile, including literal Keychain database read, general Mach lookup and limited helper execution. Both remain status-only and need the existing explicit opt-in flags. These modes do not prove a model request can authenticate or exclude service-mediated changes or escaped descendants. User-authorized runs of each returned `logged_in`, `claude.ai`, `firstParty`, `team`, with owned group and scratch removed and escaped descendants unverified.
+
+**The database allowance grants the CLI and permitted helpers direct read access to an entire sensitive Keychain database**, not merely one Claude credential. The harness does not read or copy that file, but it cannot enforce what an allowed executable does with readable data or prevent secrets entering its memory, inherited descriptors, system services or scratch. The Keychain service may reveal credentials to the CLI or alter state, and service-mediated side effects cannot be ruled out even with direct file writes and network denied. Literal sandbox rules do not prove symlink resolution, all credential channels, tool suppression or production confinement. The profile permits general Mach messages to allowed services, not a specific credential operation. No VS Code project files are intended to be accessed.
+
+The held group leader is signalled before reaping; if signalling or reaping fails, scratch is retained and its locally generated path is reported. If removal fails, the fixture path is reported without exception text. Forked descendants can leave the process group, so successful group cleanup cannot prove all descendants stopped; scratch may be removed despite that uncertainty. Blocking process creation and OS operations are not bounded by the response timeout. Scratch may contain sensitive material and must not be shared. This is a diagnostic, not a production supervisor or page-only provider.
+
+Run only the synthetic argument, profile and output tests without opening user configuration or launching the CLI:
+
+```sh
+python3 -B -W error::ResourceWarning -m unittest discover -s tests -p 'test_claude_keychain_status_probe.py'
+```

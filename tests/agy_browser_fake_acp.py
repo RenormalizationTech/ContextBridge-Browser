@@ -1,0 +1,40 @@
+"""Synthetic ACP peer for the disposable browser fixture; never runs agy."""
+import json
+import sys
+
+
+def read():
+    line = sys.stdin.buffer.readline(256 * 1024 + 1)
+    if not line: raise EOFError()
+    assert len(line) <= 256 * 1024 and line.endswith(b'\n')
+    return json.loads(line)
+
+
+def send(value):
+    print(json.dumps(value, ensure_ascii=True), flush=True)
+
+
+init=read(); assert init['method']=='initialize'
+send({'jsonrpc':'2.0','id':init['id'],'result':{'protocolVersion':1,'agentInfo':{'version':'1.5.12'}}})
+new=read(); assert new['method']=='session/new' and new['params']['mcpServers']==[]
+send({'jsonrpc':'2.0','id':new['id'],'result':{'sessionId':'fixture-session'}})
+turn=0
+while True:
+    try: prompt=read()
+    except EOFError: break
+    assert prompt['method']=='session/prompt' and prompt['params']['sessionId']=='fixture-session'
+    text=prompt['params']['prompt'][0]['text']
+    payload=json.loads(text.split('\n',1)[-1] if text.startswith('Answer the user') else text)
+    turn+=1
+    send({'jsonrpc':'2.0','id':100+turn,'method':'session/request_permission','params':{
+        'sessionId':'fixture-session','options':[{'kind':'allow_once','optionId':'allow'}, {'kind':'reject_once','optionId':'reject'}]}})
+    assert read()['result']['outcome']=={'outcome':'selected','optionId':'reject'}
+    send({'jsonrpc':'2.0','id':200+turn,'method':'fs/read_text_file','params':{'sessionId':'fixture-session'}})
+    assert read()['error']['code']==-32601
+    send({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'fixture-session',
+        'update':{'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'synthetic first' if turn==1 else 'synthetic follow-up'}}}})
+    if payload['question'] in ('cancel fixture','cancel complete fixture'):
+        cancel=read(); assert cancel['method']=='session/cancel'
+        reason='end_turn' if payload['question']=='cancel complete fixture' else 'cancelled'
+    else: reason='end_turn'
+    send({'jsonrpc':'2.0','id':prompt['id'],'result':{'stopReason':reason}})

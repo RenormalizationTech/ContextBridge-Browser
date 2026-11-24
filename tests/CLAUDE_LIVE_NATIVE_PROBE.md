@@ -1,0 +1,23 @@
+# Prepared live Claude native-host fixture
+
+This fixture is **opt-in**. Earlier authorized runs with the real login and their limitations are recorded in the [experiment notes](../native/experimental/CLAUDE_STREAM.md). Its default invocation refuses before creating scratch or launching a process. The following command is reviewable; do not run it without authorizing the effects below:
+
+```sh
+python3 -B tests/claude_live_native_probe.py --live-claude --claude /absolute/path/to/claude
+```
+
+The historical managed-cache comparison is recorded in the experiment notes. Automatic review rejected the network-enabled check because the CLI could transmit sensitive settings. The comparison flag was retired because the current Ask profile permits broad reads and cannot isolate the effect of the cache rule.
+
+The fixture starts the actual repository `native/host.py` and experimental Claude adapter with a disposable working directory and no browser registration. It sends provider selection and the same per-chat consent frame as the panel. The adapter enforces its version check against the locally help-checked **2.1.330**. It then sends a fabricated page and text attachment containing fixed markers, asks for the file marker, asks a follow-up without resending the attachment, and, if both succeed, requests a synthetic list and cancels after the first streamed delta. It never sends a user webpage, project content or personal prompt. The real CLI may still make authenticated service requests and incur account usage or charges.
+
+**The current Ask profile allows broad local reads, including the entire login Keychain database**, not merely one credential. It inherits the helper environment, allows general Mach service lookup, fork, execution of the CLI, shell and `security` helper, and outbound network. It denies other direct executable launches and direct outside writes. Managed policy hooks or service-mediated actions are not fully ruled out. The unmodified CLI handles its normal login; this harness does not extract, print or intentionally persist credentials. These allowances can expose local files, credentials or other sensitive state to the CLI, helpers and services; successful login status and synthetic file checks do not prove isolation. Service-mediated writes or network traffic are not excluded. The VS Code project is not the fixture working directory and is excluded by the candidate profile's lexical path rule; this does not prove every alias or service-mediated access is denied. The retained write restriction can block normal login refresh or CLI state updates. Earlier live results used a different page-only profile and do not establish behavior of this Ask profile. Do not use this broader live fixture to retry or bypass either rejected managed-cache or installation-ID diagnostic.
+
+Only fixed categories are printed for negotiation, marker presence, completion, cancellation and cleanup. Model output is accumulated only in bounded process memory for marker checking; raw model text, raw native errors, account details and credential data are not printed. The adapter holds at most 16 KiB of CLI stderr in memory for fixed, allowlisted error hints; it never emits or saves the matched text. Path-family and operation labels are lexical hints, not proof of a syscall or sandbox denial, and incomplete, ambiguous or unrecognized text remains unknown. A maximum native frame of 1 MiB, accumulated text of 256 KiB, 10-second handshake waits, 45-second per-turn waits and an 8-second host cleanup wait bound the normal protocol. Output overflow, malformed frames, timeouts, absent markers and unsupported stream events produce failure categories; cancellation may complete before the request is observed and is reported separately.
+
+The native host owns and signals its Claude process groups before reaping. The outer fixture requests host disconnect and waits; it does not signal an unverified Claude process group if the host is stuck. If host cleanup is unverified or Claude scratch remains, it retains the locally generated fixture directory and prints its path; removal errors do likewise. Scratch may contain sensitive data and should not be shared. A stopped host and removed scratch do **not** prove that forked descendants which left the owned group stopped. Process creation and filesystem operations can block outside these protocol deadlines; the fixture is not a complete process-tree supervisor or production isolation proof.
+
+Run only the synthetic default-refusal, profile and protocol tests without a login or model call:
+
+```sh
+python3 -B -W error::ResourceWarning -m unittest discover -s tests -p 'test_claude_live_native_probe.py'
+```

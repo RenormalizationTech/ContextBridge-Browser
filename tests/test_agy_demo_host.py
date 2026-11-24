@@ -1,0 +1,55 @@
+"""Native host and opt-in ACP adapter against a fake peer only."""
+import json
+from pathlib import Path
+import select
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT=Path(__file__).resolve().parent.parent
+sys.path.insert(0,str(ROOT/'native'))
+from host import read_message
+
+
+class AgyHostTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory(prefix='agy-native-host-');self.addCleanup(self.tmp.cleanup)
+        self.p=subprocess.Popen([sys.executable,'-B',str(ROOT/'tests/agy_demo_fake_bootstrap.py')],cwd=self.tmp.name,
+            env={'HOME':self.tmp.name,'TMPDIR':self.tmp.name,'PATH':'/usr/bin:/bin','LANG':'C'},
+            stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,bufsize=0)
+        self.addCleanup(self.stop)
+    def stop(self):
+        if not self.p.stdin.closed:self.p.stdin.close()
+        try:self.p.wait(timeout=5)
+        except subprocess.TimeoutExpired:self.p.kill();self.p.wait(timeout=2);self.fail('host did not stop')
+        self.p.stdout.close()
+    def send(self,m):
+        data=json.dumps(m).encode();self.p.stdin.write(struct.pack('=I',len(data))+data)
+    def receive(self):
+        self.assertTrue(select.select([self.p.stdout],[],[],5)[0]);return read_message(self.p.stdout)
+    def select(self):
+        self.send({'type':'select_provider','provider':'agy'});self.assertEqual(self.receive()['consent'],'agy-local-read-v1')
+        self.send({'type':'consent','provider':'agy','grant':True});self.assertTrue(self.receive()['granted'])
+    def ask(self,q):
+        self.send({'type':'ask','question':q,'page':{'source':'page','text':'synthetic','title':'fixture','origin':'https://example.invalid'},
+                   'attachment':{'name':'fixture.txt','text':'synthetic'}})
+    def test_stream_followup_deny_tool_requests_and_cancel(self):
+        self.select();self.ask('first');self.assertEqual(self.receive()['text'],'synthetic first');self.assertEqual(self.receive()['status'],'completed')
+        self.ask('second');self.assertEqual(self.receive()['text'],'synthetic follow-up');self.assertEqual(self.receive()['status'],'completed')
+        self.ask('cancel fixture');self.assertEqual(self.receive()['type'],'delta');self.send({'type':'cancel'})
+        self.assertEqual(self.receive()['status'],'interrupted')
+    def test_context_without_consent_does_not_launch(self):
+        self.send({'type':'select_provider','provider':'agy'});self.receive()
+        self.ask('private fixture');self.assertEqual(self.receive()['type'],'error')
+        self.assertFalse((Path(self.tmp.name)/'fixture-agy-started').exists())
+    def test_disconnect_during_stream(self):
+        self.select();self.ask('cancel fixture');self.assertEqual(self.receive()['type'],'delta')
+        self.p.stdin.close();self.assertEqual(self.p.wait(timeout=5),0)
+    def test_cancel_racing_end_turn_reports_interrupted(self):
+        self.select();self.ask('cancel complete fixture');self.assertEqual(self.receive()['type'],'delta')
+        self.send({'type':'cancel'});self.assertEqual(self.receive()['status'],'interrupted')
+
+
+if __name__=='__main__':unittest.main()

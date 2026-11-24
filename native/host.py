@@ -16,6 +16,7 @@ from codex import Session, read_rpc
 from runtime import launch
 
 MAX_MESSAGE = 256 * 1024
+_browser_write_lock = threading.Lock()
 
 
 def read_exact(stream, size):
@@ -50,8 +51,9 @@ def send_browser(**message):
     payload = json.dumps(message, ensure_ascii=True).encode("ascii")
     if len(payload) > 1024 * 1024:
         raise SessionError("Codex response exceeded the browser message size limit.")
-    sys.stdout.buffer.write(struct.pack("=I", len(payload)) + payload)
-    sys.stdout.buffer.flush()
+    with _browser_write_lock:
+        sys.stdout.buffer.write(struct.pack("=I", len(payload)) + payload)
+        sys.stdout.buffer.flush()
 
 
 def pump(events, source, read):
@@ -86,6 +88,11 @@ def main():
     parser.add_argument("--codex", required=True)
     parser.add_argument("--auth-file", required=True)
     parser.add_argument("--extension-id", required=True)
+    parser.add_argument("--copilot-sdk-dir")
+    parser.add_argument("--copilot-node")
+    parser.add_argument("--copilot-gh")
+    parser.add_argument("--claude", help="Explicitly enable experimental Claude Code")
+    parser.add_argument("--agy", help="Explicitly enable experimental Antigravity")
     parser.add_argument("origin")
     parser.add_argument("browser_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -113,6 +120,28 @@ def main():
         elif first.get("type") == "ask":
             # Advertise on this chat connection, including attachment-free chats.
             send_browser(type="capabilities", attachment="utf8-text-v1")
+        if first.get("type") == "select_provider":
+            if first.get("provider") == "claude":
+                if not args.claude:
+                    send_browser(type="error",message="Claude Code is unavailable in this helper.")
+                    return 0
+                from claude_demo import run
+                run(first, lambda:read_message(sys.stdin.buffer.raw), send_browser, args.claude,
+                    output_fd=sys.stdout.fileno())
+                return 0
+            if first.get("provider") == "agy":
+                if not args.agy:
+                    send_browser(type="error", message="Antigravity is unavailable in this helper.")
+                    return 0
+                from agy_demo import run
+                run(first,lambda:read_message(sys.stdin.buffer.raw),send_browser,args.agy,
+                    output_fd=sys.stdout.fileno())
+                return 0
+            from copilot_demo import run
+            run(first, lambda: read_message(sys.stdin.buffer.raw), send_browser,
+                args.copilot_sdk_dir, args.copilot_node, args.copilot_gh,
+                output_fd=sys.stdout.fileno())
+            return 0
         with tempfile.TemporaryDirectory(prefix="contextbridge-browser-") as scratch:
             process, work = launch(Path(scratch).resolve(), args.codex, args.auth_file)
             codex_reader = None

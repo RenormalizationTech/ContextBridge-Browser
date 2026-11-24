@@ -9,12 +9,14 @@
 </head>
 <body>
   <header>
-    <div><h1>ContextBridge</h1><span class="subtitle">Codex · Page only</span></div>
+    <div><h1>ContextBridge</h1><span class="subtitle">Page only</span></div>
     <button type="button" id="reset">New chat</button>
   </header>
   <main id="transcript" aria-label="Conversation"></main>
   <form id="composer">
     <p id="status" role="status"></p>
+    <label for="provider">Provider</label>
+    <select id="provider"><option value="codex">Codex</option><option value="claude">Claude Code (experimental; opt-in)</option><option value="agy">Antigravity (experimental; opt-in)</option><option value="copilot">Copilot (experimental)</option></select>
     <div id="context" role="status" aria-atomic="true">
       <strong id="context-source">Page context</strong>
       <span id="context-text">Checking the current tab…</span>
@@ -25,7 +27,7 @@
     <input id="attachment" type="file" accept=".txt,.md,.markdown,.csv,.tsv,.json,.tex" aria-describedby="attachment-note">
     <div id="attachment-info" hidden><span id="attachment-name"></span> <button id="attachment-remove" type="button">Remove</button></div>
     <p id="attachment-note" class="note">UTF-8 text, up to 16 KiB. The file is sent with this message and may remain in the conversation until New chat.</p>
-    <p class="note">Sending shares your question, the current page text or selection, and any selected file with Codex.</p>
+    <p class="note">Sending shares your question, the current page text or selection, and any selected file with the selected provider.</p>
     <div class="settings">
       <label>Model<select id="model" aria-describedby="model-status" disabled><option>Default model</option></select></label>
       <label>Effort<select id="effort" aria-describedby="model-status" disabled><option>Default effort</option></select></label>

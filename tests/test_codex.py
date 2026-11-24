@@ -29,6 +29,34 @@ class CodexSessionTest(unittest.TestCase):
         self.session = Session(self.process, "/scratch/work", queue.Queue(),
                                lambda **message: self.messages.append(message))
 
+    def test_host_immediate_eof_and_eof_after_hello_never_launch(self):
+        command=['host.py','--codex','/unused','--auth-file','/unused','--extension-id','fixture','chrome-extension://fixture/']
+        for messages in ([None], [{'type':'hello'},None]):
+            with self.subTest(messages=messages), patch.object(sys,'argv',command), \
+                 patch.object(host,'read_message',side_effect=messages), \
+                 patch.object(host,'send_browser') as send, patch.object(host,'launch') as launch:
+                self.assertEqual(host.main(),0)
+                launch.assert_not_called()
+                self.assertEqual(send.call_count, 0 if messages==[None] else 1)
+
+    def test_claude_selection_fails_closed_without_starting_codex(self):
+        command=['host.py','--codex','/unused','--auth-file','/unused','--extension-id','fixture','chrome-extension://fixture/']
+        with patch.object(sys,'argv',command), \
+             patch.object(host,'read_message',return_value={'type':'select_provider','provider':'claude'}), \
+             patch.object(host,'send_browser') as send, patch.object(host,'launch') as launch:
+            self.assertEqual(host.main(),0)
+            launch.assert_not_called()
+            send.assert_called_once_with(type='error', message='Claude Code is unavailable in this helper.')
+
+    def test_agy_selection_fails_closed_without_starting_codex(self):
+        command=['host.py','--codex','/unused','--auth-file','/unused','--extension-id','fixture','chrome-extension://fixture/']
+        with patch.object(sys,'argv',command), \
+             patch.object(host,'read_message',return_value={'type':'select_provider','provider':'agy'}), \
+             patch.object(host,'send_browser') as send, patch.object(host,'launch') as launch:
+            self.assertEqual(host.main(),0)
+            launch.assert_not_called()
+            send.assert_called_once_with(type='error', message='Antigravity is unavailable in this helper.')
+
     def requests(self):
         return [json.loads(line) for line in self.process.stdin.getvalue().splitlines()]
 
