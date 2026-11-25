@@ -7,6 +7,7 @@ import queue
 import struct
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -43,6 +44,7 @@ class CodexSessionTest(unittest.TestCase):
         command=['host.py','--codex','/unused','--auth-file','/unused','--extension-id','fixture','chrome-extension://fixture/']
         with patch.object(sys,'argv',command), \
              patch.object(host,'read_message',return_value={'type':'select_provider','provider':'claude'}), \
+             patch.object(host,'discover_provider',return_value=None), \
              patch.object(host,'send_browser') as send, patch.object(host,'launch') as launch:
             self.assertEqual(host.main(),0)
             launch.assert_not_called()
@@ -52,6 +54,7 @@ class CodexSessionTest(unittest.TestCase):
         command=['host.py','--codex','/unused','--auth-file','/unused','--extension-id','fixture','chrome-extension://fixture/']
         with patch.object(sys,'argv',command), \
              patch.object(host,'read_message',return_value={'type':'select_provider','provider':'agy'}), \
+             patch.object(host,'discover_provider',return_value=None), \
              patch.object(host,'send_browser') as send, patch.object(host,'launch') as launch:
             self.assertEqual(host.main(),0)
             launch.assert_not_called()
@@ -186,6 +189,7 @@ class CodexSessionTest(unittest.TestCase):
         def launch(scratch, _codex, _auth):
             scratch_paths.append(scratch)
             self.assertTrue(scratch.is_dir())
+            self.assertEqual(scratch.parent.name, '.ContextBridge_temp')
             return process, scratch
 
         def start_reader(events, source, _read):
@@ -195,7 +199,8 @@ class CodexSessionTest(unittest.TestCase):
 
         args = ["host.py", "--codex", "codex", "--auth-file", "auth",
                 "--extension-id", "abc", "chrome-extension://abc/"]
-        with patch.object(sys, "argv", args), patch.object(host, "read_message", return_value={"type": "ask"}), \
+        with tempfile.TemporaryDirectory() as folder, patch('runtime.Path.home', return_value=Path(folder)), \
+             patch.object(sys, "argv", args), patch.object(host, "read_message", return_value={"type": "ask"}), \
              patch.object(host, "launch", side_effect=launch), patch.object(host, "send_browser"), \
              patch.object(host, "start_reader", side_effect=start_reader), \
              patch.object(host.os, "killpg") as killpg:

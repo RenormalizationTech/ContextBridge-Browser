@@ -1,5 +1,5 @@
-import { readAttachment, fitsNativeMessage, requireAttachmentSupport } from "./attachment.js";
-import { loadModels, setSettingsBusy, turnSettings } from "./models.js";
+import { readProjectAttachment, TEXT_EXTENSIONS, fitsNativeMessage, requireAttachmentSupport } from "./attachment.js";
+import { loadModels, resetModels, pendingModels, refreshModelEfforts, setSettingsBusy, turnSettings } from "./models.js";
 import { installPreview, previewChannel } from "./page-preview.js";
 
 const host = "com.contextbridge.browser";
@@ -13,19 +13,30 @@ const reset = document.querySelector("#reset");
 const provider = document.querySelector("#provider");
 const contextSource = document.querySelector("#context-source");
 const contextText = document.querySelector("#context-text");
-const fileInput = document.querySelector("#attachment");
 const fileInfo = document.querySelector("#attachment-info");
 const fileName = document.querySelector("#attachment-name");
 const fileRemove = document.querySelector("#attachment-remove");
+const projectControls = document.querySelector("#project-controls");
+const projectChoose = document.querySelector("#project-choose");
+const projectFile = document.querySelector("#project-file");
+const projectClear = document.querySelector("#project-clear");
+const projectStatus = document.querySelector("#project-status");
+const canPickProject = typeof window.showDirectoryPicker === "function" && typeof window.showOpenFilePicker === "function";
+const modelSettings = document.querySelector("#model-settings");
+const localAccess = document.querySelector("#local-access");
 const panelWindow = chrome.windows.getCurrent().then((window) => window.id);
-const modelsReady = loadModels(host);
+const providerProtocols = {
+  claude: { label: "Claude Code", protocol: "claude-ask-v4", consent: "claude-cli-v2", timeout: 12000 },
+  agy: { label: "Antigravity", protocol: "agy-ask-acp-v3", consent: "agy-cli-v1", timeout: 45000 },
+  copilot: { label: "GitHub Copilot", protocol: "copilot-cli-acp-v2", consent: "copilot-cli-v2", timeout: 45000 },
+};
+const attachmentProtocol = "utf8-text-v1";
+let modelsReady;
 const tabHint = "Click the ContextBridge toolbar icon on the tab you want to use.";
 
 let port;
 const connectionCapabilities = new WeakMap();
-const copilotConsent = new WeakSet();
-const claudeConfirmed = new WeakSet();
-const agyConfirmed = new WeakSet();
+const confirmedProviders = new WeakMap();
 let scope;
 let reply;
 let busy = false;
@@ -33,57 +44,127 @@ let generation = 0;
 let preview;
 let previewVersion = 0;
 let attachment;
+let attachmentLabel;
 let attachmentVersion = 0;
-let attachmentLoading = false;
+let project;
 
 function clearAttachment() {
   attachmentVersion += 1;
   attachment = undefined;
-  attachmentLoading = false;
-  fileInput.value = "";
+  attachmentLabel = undefined;
   fileInfo.hidden = true;
   fileName.textContent = "";
 }
 
-fileInput.addEventListener("change", () => { void loadAttachmentSelection(); });
+fileRemove.addEventListener("click", () => {
+  clearAttachment();
+  status.textContent = "";
+  projectFile.focus();
+});
 
-async function loadAttachmentSelection() {
-  const file = fileInput.files?.[0];
-  const version = ++attachmentVersion;
-  attachment = undefined;
-  fileInfo.hidden = true;
-  if (!file) { attachmentLoading = false; return; }
-  attachmentLoading = true;
-  status.textContent = "Reading attachment…";
-  try {
-    const result = await readAttachment(file);
-    if (version !== attachmentVersion) return;
-    attachment = result;
-    fileName.textContent = `${result.name} · ${file.size} bytes`;
-    fileInfo.hidden = false;
-    status.textContent = "";
-  } catch (error) {
-    if (version !== attachmentVersion) return;
-    fileInput.value = "";
-    status.textContent = error.message;
-  } finally {
-    if (version === attachmentVersion) attachmentLoading = false;
-  }
+function providerLabel(name) {
+  return providerProtocols[name]?.label ?? "Codex";
 }
-fileRemove.addEventListener("click", () => { clearAttachment(); status.textContent = ""; fileInput.focus(); });
+
+function renderProvider() {
+  modelSettings.hidden = false;
+  localAccess.hidden = provider.value !== "agy";
+  send.title = `Share your question, page context, and any selected file with ${providerLabel(provider.value)}`;
+}
+
+modelSettings.addEventListener("toggle", () => {
+  if (modelSettings.open && !busy && !(scope && provider.value !== "codex")) modelsReady = loadModels(host);
+});
+
+document.querySelector("#model").addEventListener("change", () => refreshModelEfforts(host));
+
+function showAttachment(selected, label, size) {
+  attachment = selected;
+  attachmentLabel = label;
+  fileName.textContent = `${label} · ${size} bytes`;
+  fileInfo.hidden = false;
+  status.textContent = "";
+}
+
+function renderProject() {
+  projectControls.hidden = !canPickProject;
+  projectChoose.textContent = project ? "Change project folder" : "Choose project folder";
+  projectFile.hidden = projectClear.hidden = projectStatus.hidden = !project;
+  projectStatus.textContent = project ? project.directory.name : "";
+}
+
+projectChoose.addEventListener("click", async () => {
+  if (busy || !canPickProject) return;
+  const attempt = generation;
+  const version = attachmentVersion;
+  renderBusy(true, false);
+  try {
+    const [directory, tab] = await Promise.all([window.showDirectoryPicker({ mode: "read" }), activeTab()]);
+    if (attempt !== generation || version !== attachmentVersion) return;
+    const origin = originOf(tab?.url);
+    if (tab?.id == null || !/^https?:/.test(tab.url ?? "")) throw new Error(tabHint);
+    project = { directory, tabId: tab.id, origin };
+    newChat("Project folder selected. Use @file to add a file to your next message.");
+  } catch (error) {
+    if (attempt === generation && version === attachmentVersion && error.name !== "AbortError") {
+      status.textContent = error.message === tabHint ? tabHint : "The browser could not open that project folder.";
+    }
+  } finally {
+    if (attempt === generation) renderBusy(false);
+  }
+});
+
+projectFile.addEventListener("click", async () => {
+  if (busy || !project) return;
+  const attempt = generation;
+  const version = attachmentVersion;
+  const { directory } = project;
+  renderBusy(true, false);
+  try {
+    const [handle] = await window.showOpenFilePicker({ startIn: directory,
+      types: [{ description: "Text files", accept: { "text/plain": TEXT_EXTENSIONS } }],
+      excludeAcceptAllOption: true });
+    if (!handle || attempt !== generation || version !== attachmentVersion) return;
+    const selected = await readProjectAttachment(directory, handle);
+    if (attempt !== generation || version !== attachmentVersion) return;
+    clearAttachment();
+    showAttachment(selected.attachment, selected.label, selected.size);
+  } catch (error) {
+    if (attempt === generation && version === attachmentVersion && error.name !== "AbortError") {
+      status.textContent = error instanceof Error ? error.message : "The browser could not read that project file.";
+    }
+  } finally {
+    if (attempt === generation) renderBusy(false);
+  }
+});
+
+projectClear.addEventListener("click", () => {
+  project = undefined;
+  newChat("Project closed. Start a new chat.");
+  projectChoose.focus();
+});
 
 function renderBusy(active, canCancel = active) {
   busy = active;
   send.disabled = active;
   cancel.hidden = !canCancel;
   cancel.disabled = false;
-  setSettingsBusy(active || provider.value !== "codex");
+  setSettingsBusy(active, Boolean(scope && provider.value !== "codex"));
+  document.querySelector("#settings-lock").hidden = !scope || provider.value === "codex";
   provider.disabled = active;
-  fileInput.disabled = active;
   fileRemove.disabled = active;
+  projectChoose.disabled = projectFile.disabled = projectClear.disabled = active;
+  renderProject();
 }
 
-provider.addEventListener("change", () => newChat("Provider changed. Start a new chat."));
+provider.addEventListener("change", () => {
+  project = undefined;
+  modelSettings.open = false;
+  resetModels(provider.value);
+  modelsReady = undefined;
+  renderProvider();
+  newChat();
+});
 
 function newChat(message = "", preserveAttachment = false) {
   generation += 1;
@@ -208,13 +289,13 @@ function connect(providerName = "codex") {
   const connection = chrome.runtime.connectNative(host);
   connection.onMessage.addListener((message) => {
     if (port !== connection) return;
-    if (message.type === "capabilities" && message.attachment === "utf8-text-v1") {
+    if (message.type === "capabilities" && message.attachment === attachmentProtocol) {
       connectionCapabilities.set(connection, true);
     } else if (message.type === "delta" && reply && !cancel.disabled) {
       reply.append(message.text);
-      status.textContent = `${providerName === "copilot" ? "Copilot" : providerName === "claude" ? "Claude Code" : providerName === "agy" ? "Antigravity" : "Codex"} is responding…`;
+      status.textContent = `${providerLabel(providerName)} is responding…`;
       transcript.scrollTop = transcript.scrollHeight;
-    } else if (message.type === "done" || message.type === "error") {
+    } else if ((message.type === "done" || message.type === "error") && (!busy || reply)) {
       const label = message.status === "interrupted" ? "Cancelled." : "Answer complete.";
       status.textContent = message.message || label;
       if (reply && !reply.textContent) reply.textContent = status.textContent;
@@ -239,9 +320,9 @@ function connect(providerName = "codex") {
   return connection;
 }
 
-function exchange(connection, request, accept) {
+function exchange(connection, request, accept, timeout = 5000) {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => finish(reject), 5000);
+    const timer = setTimeout(() => finish(reject), timeout);
     function finish(callback, value) {
       clearTimeout(timer);
       connection.onMessage.removeListener(onMessage);
@@ -250,7 +331,7 @@ function exchange(connection, request, accept) {
     }
     function onMessage(message) {
       if (accept(message)) finish(resolve, message);
-      else if (message?.type === "error") finish(reject);
+      else if (message?.type === "error") finish(reject, message.diagnostic);
     }
     function onDisconnect() { finish(reject); }
     connection.onMessage.addListener(onMessage);
@@ -259,90 +340,36 @@ function exchange(connection, request, accept) {
   });
 }
 
-async function negotiateCopilot(connection, attempt) {
+async function negotiateProvider(connection, name, verifyCurrent, checkConnection, settings) {
+  const { label, protocol, consent, timeout } = providerProtocols[name];
   try {
-    await exchange(connection, {type:"select_provider", provider:"copilot"},
-      m => m?.type === "provider_selected" && m.provider === "copilot" &&
-           m.attachment === "utf8-text-v1" && m.consent === "gh-token-v1");
-    if (port !== connection || generation !== attempt) throw new Error();
-    if (!window.confirm("Use your existing GitHub CLI login for this Copilot chat?\n\nThe helper will obtain a credential from gh and pass it to the SDK and runtime. The credential may be visible in process memory, the runtime environment, or OS facilities. The runtime has outbound network access. Your question, page text, and attached file will be sent to Copilot; model usage may be charged. This experimental feature does not prove all plugins or hooks are disabled.")) {
-      throw new Error("Copilot consent was not granted.");
+    const selected = await exchange(connection, { type: "select_provider", provider: name },
+      message => message?.type === "provider_selected");
+    if (selected.provider !== name || selected.protocol !== protocol || selected.consent !== consent ||
+        selected.attachment !== attachmentProtocol) {
+      throw new Error();
     }
-    if (port !== connection || generation !== attempt) throw new Error();
-    await exchange(connection, {type:"consent", provider:"copilot", grant:true},
-      m => m?.type === "consent" && m.provider === "copilot" && m.granted === true);
-    if (port !== connection || generation !== attempt) throw new Error();
-    connectionCapabilities.set(connection, true);
-    copilotConsent.add(connection);
-  } catch (error) {
-    if (port === connection) { port = undefined; connection.disconnect(); }
-    throw new Error(error?.message === "Copilot consent was not granted." ? error.message :
-      "This helper cannot confirm Copilot support and consent. Enable the experimental helper and start a new chat.");
-  }
-}
 
-async function negotiateClaude(connection, attempt) {
-  try {
-    await exchange(connection, {type:"select_provider", provider:"claude"},
-      m => m?.type === "provider_selected" && m.provider === "claude" &&
-           m.attachment === "utf8-text-v1" && m.protocol === "claude-ask-v1" && m.consent === "claude-local-read-v1");
-    if (port !== connection || generation !== attempt) throw new Error();
-    if (!window.confirm("Use Claude Code in experimental Ask mode for this chat?\n\nClaude can read local files and may send their contents to its provider. It inherits your environment and can access credentials, macOS services and outbound network. Built-in tools are restricted to file reading and search; managed hooks may still execute through permitted helpers. Direct writes outside temporary scratch are denied. Your question, page text and attachment are also sent to Claude; usage may be charged.")) {
-      throw new Error("Claude Code consent was not granted.");
-    }
-    if (port !== connection || generation !== attempt) throw new Error();
-    await exchange(connection, {type:"consent",provider:"claude",grant:true},
-      m => m?.type === "consent" && m.provider === "claude" && m.granted === true);
-    if (port !== connection || generation !== attempt) throw new Error();
-    connectionCapabilities.set(connection, true);
-    claudeConfirmed.add(connection);
+    // The user submitted this Ask. Grant consent only on its negotiated port.
+    await verifyCurrent(connection);
+    checkConnection(connection);
+    const granted = await exchange(connection, { type: "consent", provider: name, grant: true, ...(Object.keys(settings).length ? { settings } : {}) },
+      message => message?.type === "consent", timeout);
+    if (granted.provider !== name || granted.granted !== true) throw new Error();
   } catch (error) {
-    if (port === connection) { port = undefined; connection.disconnect(); }
-    throw new Error(error?.message === "Claude Code consent was not granted." ? error.message :
-      "Claude Code is unavailable in this helper. Enable the experimental helper and start a new chat.");
+    if (error === "version_rejected") throw new Error(`This ${label} CLI version is unsupported by the helper.`);
+    if (error?.message) throw error;
+    throw new Error(`The ContextBridge helper could not start an Ask chat with ${label}. Check that your CLI is available and the helper is up to date.`);
   }
-}
 
-async function negotiateAgy(connection, attempt) {
-  try {
-    await exchange(connection, {type:"select_provider", provider:"agy"},
-      m => m?.type === "provider_selected" && m.provider === "agy" &&
-           m.attachment === "utf8-text-v1" && m.protocol === "agy-ask-acp-v1" && m.consent === "agy-local-read-v1");
-    if (port !== connection || generation !== attempt) throw new Error();
-    if (!window.confirm("Use Antigravity in experimental Ask mode for this chat?\n\nThe CLI inherits your environment, can read local files, and can send their contents to its provider. It can access macOS services and outbound network. A custom read-oriented agent is requested, but managed tools, MCP servers, plugins and hooks are not proven disabled. The sandbox denies direct writes outside scratch, fork and unrelated executable launches. Your question, page text and attachment will be sent to Antigravity; usage may be charged. Only CLI 1.5.12 is accepted, and real login is not yet verified.")) {
-      throw new Error("Antigravity consent was not granted.");
-    }
-    if (port !== connection || generation !== attempt) throw new Error();
-    await exchange(connection,{type:"consent",provider:"agy",grant:true},
-      m=>m?.type === "consent" && m.provider === "agy" && m.granted === true);
-    if (port !== connection || generation !== attempt) throw new Error();
-    connectionCapabilities.set(connection, true);
-    agyConfirmed.add(connection);
-  } catch (error) {
-    if (port === connection) { port = undefined; connection.disconnect(); }
-    throw new Error(error?.message === "Antigravity consent was not granted." ? error.message :
-      "Antigravity is unavailable in this helper. Enable the experimental helper and start a new chat.");
-  }
+  await verifyCurrent(connection);
+  confirmedProviders.set(connection, name);
+  connectionCapabilities.set(connection, true);
 }
 
 function negotiateAttachment(connection) {
-  return requireAttachmentSupport(() => new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => finish(reject), 5000);
-    function finish(callback, value) {
-      clearTimeout(timeout);
-      connection.onMessage.removeListener(onMessage);
-      connection.onDisconnect.removeListener(onDisconnect);
-      callback(value);
-    }
-    function onMessage(message) {
-      if (message?.type === "capabilities" || message?.type === "error") finish(resolve, message);
-    }
-    function onDisconnect() { finish(reject); }
-    connection.onMessage.addListener(onMessage);
-    connection.onDisconnect.addListener(onDisconnect);
-    try { connection.postMessage({ type: "hello" }); }
-    catch { finish(reject); }
-  }));
+  return requireAttachmentSupport(() => exchange(connection, { type: "hello" },
+    message => message?.type === "capabilities"));
 }
 
 form.addEventListener("submit", async (event) => {
@@ -350,20 +377,28 @@ form.addEventListener("submit", async (event) => {
   const draft = question.value;
   const prompt = draft.trim().toWellFormed();
   if (busy || !prompt) return;
-  if (attachmentLoading) { status.textContent = "Wait for the attachment to finish loading."; return; }
+  const selectedProvider = Object.hasOwn(providerProtocols, provider.value) ? provider.value : "codex";
   const selectedAttachment = attachment;
-  const selectedVersion = attachmentVersion;
+  const selectedLabel = attachmentLabel;
+  let selectedVersion = attachmentVersion;
   let attempt = generation;
+  let newConnection;
   renderBusy(true, false);
   status.textContent = "Preparing your question…";
   try {
-    const tab = await activeTab();
-    await modelsReady;
+    if (selectedProvider === "codex") await (modelsReady ??= loadModels(host));
+    await pendingModels();
     if (attempt !== generation) return;
-    const selectedProvider = ["copilot", "claude", "agy"].includes(provider.value) ? provider.value : "codex";
-    const settings = selectedProvider === "codex" ? turnSettings() : {};
+    const tab = await activeTab();
+    const pageURL = tab?.url;
+    const settings = turnSettings();
     const { tabId, page } = await capture(tab);
     if (attempt !== generation) return;
+    if (project && (project.tabId !== tabId || project.origin !== page.origin)) {
+      project = undefined;
+      newChat("The page changed. Choose the project folder again to use project context.");
+      return;
+    }
     if (scope && (scope.tabId !== tabId || scope.origin !== page.origin)) {
       if (selectedAttachment) {
         newChat("The page changed. Select the file again and resend.");
@@ -371,6 +406,8 @@ form.addEventListener("submit", async (event) => {
       }
       newChat();
       attempt = generation;
+      selectedVersion = attachmentVersion;
+      renderBusy(true, false);
     }
     if (scope && !port) {
       // A disconnected helper lost the old conversation, but the page is unchanged.
@@ -378,74 +415,54 @@ form.addEventListener("submit", async (event) => {
       attempt = generation;
       renderBusy(true, false);
     }
-    if (selectedProvider !== "codex" && !port) {
-      const connection = connect(selectedProvider);
-      port = connection;
-      if (selectedProvider === "copilot") await negotiateCopilot(connection, attempt);
-      else if (selectedProvider === "claude") await negotiateClaude(connection, attempt);
-      else await negotiateAgy(connection, attempt);
-      if (attempt !== generation) return;
-      const current = await activeTab();
-      if (attempt !== generation) return;
-      if (selectedVersion !== attachmentVersion || current?.id !== tabId || current.url !== tab.url || port !== connection ||
-          !(selectedProvider === "copilot" ? copilotConsent.has(connection) : selectedProvider === "claude" ? claudeConfirmed.has(connection) : agyConfirmed.has(connection))) {
-        if (port === connection) { port = undefined; connection.disconnect(); }
-        throw new Error("The page, attachment, or helper changed. Send again.");
-      }
-    }
-    if (selectedProvider === "copilot" && (!port || !copilotConsent.has(port))) {
-      throw new Error("Copilot consent is required for this connection.");
-    }
-    if (selectedProvider === "claude" && (!port || !claudeConfirmed.has(port))) {
-      throw new Error("Claude Code support was not confirmed for this connection.");
-    }
-    if (selectedProvider === "agy" && (!port || !agyConfirmed.has(port))) {
-      throw new Error("Antigravity support was not confirmed for this connection.");
-    }
-    let attachmentConnection;
-    if (selectedAttachment) {
-      if (port) {
-        if (!connectionCapabilities.get(port)) {
-          throw new Error("This chat helper does not confirm attachment support. Start a new chat to attach a file.");
-        }
-        attachmentConnection = port;
-      } else {
-        attachmentConnection = connect();
-        port = attachmentConnection;
-        try {
-          await negotiateAttachment(attachmentConnection);
-        } catch (error) {
-          if (port === attachmentConnection) {
-            port = undefined;
-            attachmentConnection.disconnect();
-          }
-          throw error;
-        }
-      }
-      if (attempt !== generation) return;
-      if (selectedVersion !== attachmentVersion) throw new Error("The attachment changed. Select it again and resend.");
-      const current = await activeTab();
-      if (attempt !== generation) return;
-      if (selectedVersion !== attachmentVersion) throw new Error("The attachment changed. Select it again and resend.");
-      if (current?.id !== tabId || current.url !== tab.url) throw new Error("The active page changed. Send again.");
-      if (port !== attachmentConnection || !connectionCapabilities.get(attachmentConnection)) {
-        throw new Error("The attachment helper disconnected. Send again.");
-      }
-    }
-    scope = { tabId, origin: page.origin };
-    const request = { type: "ask", question: prompt, page, ...settings,
+    const request = { type: "ask", question: prompt, page, ...(selectedProvider === "codex" ? settings : {}),
       ...(selectedAttachment ? { attachment: selectedAttachment } : {}) };
     if (!fitsNativeMessage(request)) throw new Error("The message is too large to send. Reduce the question or page selection.");
-    if (!selectedAttachment) port ??= connect();
-    port.postMessage(request);
-    appendMessage("You", prompt, `${page.source === "selection" ? "Selection" : "Page text"} · ${page.title || page.origin}${selectedAttachment ? ` · File: ${selectedAttachment.name}` : ""}`);
-    reply = appendMessage(selectedProvider === "copilot" ? "Copilot" : selectedProvider === "claude" ? "Claude Code" : selectedProvider === "agy" ? "Antigravity" : "Codex", "");
+
+    function checkConnection(connection) {
+      if (attempt !== generation) throw new Error("The chat changed. Send again.");
+      if (selectedVersion !== attachmentVersion) throw new Error("The page or attachment changed. Send again.");
+      if (!connection || port !== connection) throw new Error("The helper disconnected. Send again.");
+    }
+
+    async function verifyCurrent(connection) {
+      const current = await activeTab();
+      if (current?.id !== tabId || current.url !== pageURL) throw new Error("The active page changed. Send again.");
+      checkConnection(connection);
+    }
+
+    if (selectedVersion !== attachmentVersion) throw new Error("The page or attachment changed. Send again.");
+    if (!port) {
+      newConnection = port = connect(selectedProvider);
+      if (selectedProvider !== "codex") {
+        await negotiateProvider(newConnection, selectedProvider, verifyCurrent, checkConnection, settings);
+      } else if (selectedAttachment) {
+        await negotiateAttachment(newConnection);
+        await verifyCurrent(newConnection);
+      }
+    }
+    const connection = newConnection ?? port;
+    checkConnection(connection);
+    if (selectedProvider !== "codex" && confirmedProviders.get(connection) !== selectedProvider) {
+      throw new Error(`The helper did not confirm Ask support for ${providerLabel(selectedProvider)}.`);
+    }
+    if (selectedAttachment && !connectionCapabilities.get(connection)) {
+      throw new Error("This chat helper does not confirm attachment support. Start a new chat to attach a file.");
+    }
+    connection.postMessage(request);
+    scope = { tabId, origin: page.origin };
+    appendMessage("You", prompt, `${page.source === "selection" ? "Selection" : "Page text"} · ${page.title || page.origin}${selectedAttachment ? ` · File: ${selectedLabel}` : ""}`);
+    reply = appendMessage(providerLabel(selectedProvider), "");
     if (question.value === draft) question.value = "";
     clearAttachment();
     renderBusy(true);
-    status.textContent = `Waiting for ${selectedProvider === "copilot" ? "Copilot" : selectedProvider === "claude" ? "Claude Code" : selectedProvider === "agy" ? "Antigravity" : "Codex"}…`;
+    status.textContent = `Waiting for ${providerLabel(selectedProvider)}…`;
   } catch (error) {
     if (attempt !== generation) return;
+    if (newConnection && port === newConnection) {
+      port = undefined;
+      newConnection.disconnect();
+    }
     status.textContent = error.message;
     renderBusy(false);
   }
@@ -475,7 +492,10 @@ reset.addEventListener("click", () => {
 chrome.tabs.onActivated.addListener(async ({ windowId, tabId }) => {
   if (windowId !== await panelWindow) return;
   clearAttachment();
-  if (scope ? tabId !== scope.tabId : busy) newChat();
+  if (project && tabId !== project.tabId) {
+    project = undefined;
+    newChat();
+  } else if (scope ? tabId !== scope.tabId : busy) newChat();
   void refreshPreview();
 });
 chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
@@ -483,7 +503,11 @@ chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
   const url = change.url || tab.url;
   // The new URL may be hidden after activeTab is revoked. Wait for a
   // completed navigation before treating a missing URL as a scope change.
-  if (scope?.tabId === tabId && (url || change.status === "complete") &&
+  if (project?.tabId === tabId && (url || change.status === "complete") &&
+      originOf(url) !== project.origin) {
+    project = undefined;
+    newChat();
+  } else if (scope?.tabId === tabId && (url || change.status === "complete") &&
       originOf(url) !== scope.origin) newChat();
   if (!tab.active) return;
   // Navigation can revoke activeTab before the new URL becomes visible.
@@ -498,4 +522,6 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   });
 });
 
+renderProvider();
+renderProject();
 void refreshPreview();

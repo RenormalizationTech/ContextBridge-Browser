@@ -1,5 +1,7 @@
 # Prepared disposable Edge/Copilot browser probe
 
+This fixture and the run notes below target the retired Copilot SDK, standalone attachment picker, and consent dialog. The current panel uses the installed Copilot CLI, project @file, and Send. The current panel flow is covered by `node --test tests/test_panel_capabilities.mjs`.
+
 This is a reviewable opt-in fixture. One authorized run reached the synthetic page and loaded the copied extension, but timed out waiting for the Edge side-panel target before provider selection or consent. It therefore did not reach an authenticated Copilot session or submit a model turn. The harness reported that its owned fixture scratch was removed. The default invocation exits before creating a profile, starting a browser, accessing `gh`, or making requests. Running with `--live-gh` explicitly authorizes the following live behavior and may incur model usage:
 
 After that failure, the fixture was changed to wait for and attach to the extension's background service worker before triggering the action, and to report a sanitized worker error category if the panel does not appear. Two subsequent `node tests/edge_copilot_browser_probe.mjs --fake` runs opened the panel in disposable Edge 158 with a unique fake host. The second checked consent denial and retained attachment, then approval, an attachment turn and attachment-free follow-up on the same acknowledged fake connection. Both removed fixture scratch. This is evidence of a working fake flow after the change, not proof that worker readiness caused the earlier failure.
@@ -17,6 +19,8 @@ A follow-up pre-consent run used `--selection-only --copy-native` to copy this b
 A separate pre-consent-only `--support-snapshot` run used the registration installer's snapshot function under a uniquely named temporary directory inside the user's Application Support directory. With a disposable Edge profile and temporary native-host registration, provider selection was acknowledged, consent was declined, and the host exited zero with no stderr category. The fixture reported both owned temporary directories removed. It blocked consent, did not invoke `gh`, and did not send a model request. This checks one browser launch from an Application Support snapshot; it does not exercise the user's real registration or an authenticated session, identify the earlier OS permission policy, or establish that all user configurations will work.
 
 One authorized live `--copy-native` run in disposable Edge 158.0.4370.33 completed both the synthetic attachment turn and follow-up. Each reported `completion=completed`, `helper=none`, `marker=present` and `consent=accepted`; the panel's responding status was observed. The harness reported owned fixture scratch removed. This exercised the copied native helper, not the original Documents path. Consent records the browser dialog decision; cleanup observation does not prove no descendant escaped, and the result does not prove tool, hook, network or credential isolation.
+
+The following command records the historical SDK run. It requires the earlier panel and helper.
 
 ```sh
 node tests/edge_copilot_browser_probe.mjs --live-gh --copy-native \

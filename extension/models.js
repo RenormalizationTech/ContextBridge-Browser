@@ -4,6 +4,23 @@ const status = document.querySelector("#model-status");
 const preferenceKey = "codex-model-settings";
 let catalog;
 let busy = false;
+let agent = "codex";
+let revision = 0;
+let pending;
+let loading = false;
+let sessionLocked = false;
+
+export function resetModels(name) {
+  agent = name;
+  revision++;
+  pending = catalog = undefined;
+  sessionLocked = loading = false;
+  status.hidden = true;
+  model.replaceChildren(new Option("Default model", ""));
+  renderEffort("");
+}
+
+export function pendingModels() { return pending; }
 
 function savedSettings() {
   try {
@@ -14,7 +31,7 @@ function savedSettings() {
 }
 
 function saveSettings() {
-  localStorage.setItem(preferenceKey, JSON.stringify({ model: model.value, effort: effort.value }));
+  if (agent === "codex") localStorage.setItem(preferenceKey, JSON.stringify({ model: model.value, effort: effort.value }));
 }
 
 function currentModel() {
@@ -30,37 +47,68 @@ function renderEffort(preference) {
   setSettingsBusy(busy);
 }
 
-export function setSettingsBusy(active) {
+export function setSettingsBusy(active, locked = sessionLocked) {
+  sessionLocked = locked;
   busy = active;
-  model.disabled = active || !catalog;
-  effort.disabled = active || !currentModel()?.efforts.length;
+  model.disabled = active || locked || !catalog;
+  effort.disabled = active || locked || loading || !currentModel()?.efforts.length;
 }
 
 export function turnSettings() {
   const option = currentModel();
+  if (agent !== "codex") return {
+    ...(catalog && model.value ? { model: model.value } : {}),
+    ...(catalog && effort.value ? { effort: effort.value } : {}),
+  };
   if (!option) return {};
   // The app server carries overrides forward, so send concrete defaults too.
   return { model: option.id, effort: effort.value || option.defaultEffort || undefined };
 }
 
-export async function loadModels(host) {
-  try {
-    const response = await chrome.runtime.sendNativeMessage(host, { type: "models" });
-    const defaultModel = response.models?.find((option) => option.id === response.defaultModel);
-    if (response.type !== "models" || !defaultModel) throw new Error("Model catalog unavailable.");
-    catalog = response;
-    const saved = savedSettings();
-    model.replaceChildren(
-      new Option(`Default (${defaultModel.label})`, ""),
-      ...catalog.models.map((option) => new Option(option.label, option.id)),
-    );
-    const hasSavedModel = catalog.models.some((option) => option.id === saved.model);
-    model.value = hasSavedModel ? saved.model : "";
-    renderEffort(!saved.model || hasSavedModel ? saved.effort : "");
-  } catch {
-    status.textContent = "Model choices unavailable. Chat uses Codex’s default.";
-    status.hidden = false;
-  }
+export function loadModels(host) {
+  const name = agent;
+  const requestId = ++revision;
+  const selected = catalog ? model.value : "";
+  const selectedEffort = catalog ? effort.value : "";
+  loading = true;
+  setSettingsBusy(busy);
+  const request = name === "codex" ? { type: "models" } : { type: "models", provider: name };
+  if (selected && (name === "agy" || name === "copilot")) request.model = selected;
+  status.textContent = "Loading CLI choices…";
+  status.hidden = false;
+  pending = (async () => {
+    try {
+      const response = await chrome.runtime.sendNativeMessage(host, request);
+      if (requestId !== revision) return;
+      if (response.type !== "models" || !response.models?.length) throw new Error();
+      const fallback = response.models.find(option => option.id === response.defaultModel);
+      catalog = response;
+      const saved = name === "codex" ? savedSettings() : { model: selected, effort: selectedEffort };
+      model.replaceChildren(
+        new Option(fallback ? `Default (${fallback.label})` : "CLI default", ""),
+        ...catalog.models.filter(o => name !== "claude" || o.id !== "default")
+          .map(o => new Option(o.label, o.id)),
+      );
+      const hasSaved = catalog.models.some(o => o.id === saved.model);
+      model.value = hasSaved ? saved.model : "";
+      renderEffort(!saved.model || hasSaved ? saved.effort : "");
+      status.hidden = true;
+    } catch {
+      if (requestId !== revision) return;
+      status.textContent = "CLI choices unavailable. Reopen settings to retry.";
+      status.hidden = false;
+    } finally {
+      if (requestId === revision) {
+        loading = false;
+        setSettingsBusy(busy);
+      }
+    }
+  })();
+  return pending;
+}
+
+export function refreshModelEfforts(host) {
+  if (agent === "agy" || agent === "copilot") return loadModels(host);
 }
 
 model.addEventListener("change", () => {

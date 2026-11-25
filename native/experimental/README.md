@@ -1,10 +1,10 @@
-# Experimental Copilot ACP client
+# Protocol modules and historical experiments
 
 Provider selection and consent are covered by the [panel capability tests](../../tests/test_panel_capabilities.mjs) and native-host provider tests.
 
 The separate [loopback proxy sandbox fixture](PROXY_SANDBOX.md) tests synthetic local connections only; it is not an integrated network boundary.
 
-`copilot_acp.py` is a protocol experiment tested only against a fake server. It is not connected to the browser, native host, or any provider launcher. It accepts an already-started process; it does not provide authentication, a secure launch environment, tool suppression, or sandbox confinement. Rejecting client-side permission and filesystem requests does not prevent tools that the CLI can run internally.
+The native helper uses `copilot_acp.py` for the installed Copilot and Antigravity CLIs. The sandbox, SDK, proxy and credential experiments below describe earlier approaches. See the [current setup](../../README.md#set-up-the-demo). It accepts an already-started process; it does not provide authentication, a secure launch environment, tool suppression, or sandbox confinement. Rejecting client-side permission and filesystem requests does not prevent tools that the CLI can run internally.
 
 The message shapes follow [ACP v1 prompt turns](https://agentclientprotocol.com/protocol/v1/prompt-turn), [tool permissions](https://agentclientprotocol.com/protocol/v1/tool-calls), and [GitHub's Copilot ACP reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server). ACP support in Copilot CLI is a public preview. The local CLI previously initialized under the existing macOS sandbox, but scratch `session/new` returned an authentication error. An opt-in live fixture probe subsequently opened a sandboxed session using an explicitly authorized in-memory `gh` token and exercised streaming, follow-up, cancellation, and an outside-marker request. Effective tool, MCP, plugin, and hook suppression, and complete isolation, remain unverified against the real CLI. Do not integrate or advertise support until these boundaries are independently verified.
 

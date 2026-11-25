@@ -30,7 +30,7 @@ class ClaudeHostTests(unittest.TestCase):
     def receive(self):
         self.assertTrue(select.select([self.p.stdout],[],[],5)[0]);return read_message(self.p.stdout)
     def select(self):
-        self.send({'type':'select_provider','provider':'claude'});self.assertEqual(self.receive()['consent'],'claude-local-read-v1')
+        self.send({'type':'select_provider','provider':'claude'});self.assertEqual(self.receive()['consent'],'claude-cli-v2')
         self.send({'type':'consent','provider':'claude','grant':True});self.assertTrue(self.receive()['granted'])
     def ask(self,q):
         self.send({'type':'ask','question':q,'page':{'source':'page','text':'synthetic','title':'fixture','origin':'https://example.invalid'},
@@ -40,6 +40,14 @@ class ClaudeHostTests(unittest.TestCase):
         self.ask('second');self.assertEqual(self.receive()['text'],'followup');self.assertEqual(self.receive()['status'],'completed')
         self.ask('cancel fixture');self.assertEqual(self.receive()['type'],'delta');self.send({'type':'cancel'})
         self.assertEqual(self.receive()['status'],'interrupted')
+    def test_metadata_after_answer_keeps_completed_chat_available(self):
+        self.select()
+        self.ask('metadata fixture')
+        self.assertEqual(self.receive(), {'type':'delta','text':'first'})
+        self.assertEqual(self.receive(), {'type':'done','status':'completed'})
+        self.ask('second')
+        self.assertEqual(self.receive(), {'type':'delta','text':'followup'})
+        self.assertEqual(self.receive(), {'type':'done','status':'completed'})
     def test_denied_consent_never_accepts_context(self):
         self.send({'type':'select_provider','provider':'claude'});self.receive()
         self.assertFalse((Path(self.tmp.name)/'fixture-launch-marker').exists())
@@ -48,10 +56,9 @@ class ClaudeHostTests(unittest.TestCase):
     def test_disconnect_during_stream(self):
         self.select();self.ask('cancel fixture');self.assertEqual(self.receive()['type'],'delta')
         self.p.stdin.close();self.assertEqual(self.p.wait(timeout=5),0)
-    def test_read_tool_stream_completes_without_forwarding_tool_result(self):
+    def test_read_tool_stream_is_rejected_without_forwarding_tool_result(self):
         self.select();self.ask('read fixture')
-        event=self.receive();self.assertEqual(event.get('text'),'first');self.assertNotIn('synthetic-private',repr(event))
-        self.assertEqual(self.receive()['status'],'completed')
+        event=self.receive();self.assertEqual(event['type'],'error');self.assertNotIn('synthetic-private',repr(event))
     def test_tool_event_fails_without_forwarding_details(self):
         self.select();self.ask('tool fixture');event=self.receive()
         if event['type']=='delta':event=self.receive()

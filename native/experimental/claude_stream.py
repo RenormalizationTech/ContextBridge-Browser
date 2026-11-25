@@ -52,14 +52,16 @@ def _session(value):
 
 class Stream:
     """Single-owner, single-turn, incremental newline-delimited JSON parser."""
-    def __init__(self, expected_session=None):
+    def __init__(self, expected_session=None, *, read_tools=READ_TOOLS):
         self.expected = _session(expected_session) if expected_session is not None else None
         self.session = None
         self.done = False
         self.failed = False
         self.buffer = bytearray()
+        self.trailing_partial = False
         self.output_size = 0
         self.tool_ids = set()
+        self.read_tools = frozenset(read_tools)
 
     def feed(self, data):
         if self.failed:
@@ -74,10 +76,9 @@ class Stream:
                 self.buffer.extend(piece)
                 if piece.endswith(b'\n'):
                     line = bytes(self.buffer); self.buffer.clear()
-                    if self.done:
-                        raise StreamError('Unexpected event.')
                     message = json.loads(line.decode('utf-8', errors='strict'))
-                    event = self._event(message)
+                    event = self._event(message, after_result=self.done or self.trailing_partial)
+                    self.trailing_partial = False
                     if event is not None:
                         events.append(event)
             return events
@@ -94,11 +95,26 @@ class Stream:
             self.buffer.clear()
             raise StreamError('Invalid JSON.') from None
 
-    def _event(self, message):
+    def _event(self, message, *, after_result):
         if not isinstance(message, dict):
             raise StreamError('Invalid event.')
         kind = message.get('type')
+        # The CLI can emit session metadata on either side of the result.
+        if self.session is not None and kind in ('rate_limit_event', 'prompt_suggestion'):
+            if _session(message.get('session_id')) != self.session:
+                raise StreamError('Session mismatch.')
+            if kind == 'rate_limit_event':
+                info = message.get('rate_limit_info')
+                if not isinstance(info, dict) or info.get('status') not in ('allowed', 'allowed_warning', 'rejected'):
+                    raise StreamError('Invalid event.')
+            elif not isinstance(message.get('suggestion'), str):
+                raise StreamError('Invalid event.')
+            return None
+        if after_result:
+            raise StreamError('Unexpected event.')
         if kind == 'system' and message.get('subtype') == 'init' and self.session is None:
+            if not self.read_tools and (message.get('tools') or message.get('mcp_servers')):
+                raise StreamError('Unsupported content.')
             session = _session(message.get('session_id'))
             if self.expected is not None and session != self.expected:
                 raise StreamError('Session mismatch.')
@@ -162,6 +178,10 @@ class Stream:
             subtype = event.get('type')
             if subtype == 'content_block_delta':
                 delta = event.get('delta')
+                if isinstance(delta, dict) and delta.get('type') in ('thinking_delta', 'signature_delta'):
+                    field = 'thinking' if delta['type'] == 'thinking_delta' else 'signature'
+                    if not isinstance(delta.get(field), str):raise StreamError('Unsupported delta.')
+                    return None
                 if isinstance(delta,dict) and delta.get('type')=='input_json_delta' and self.tool_ids:
                     if not isinstance(delta.get('partial_json'),str):raise StreamError('Unsupported delta.')
                     return None
@@ -176,10 +196,10 @@ class Stream:
                 block = event.get('content_block')
                 if isinstance(block,dict) and block.get('type')=='tool_use':
                     ident=block.get('id')
-                    if (block.get('name') not in READ_TOOLS or not isinstance(ident,str) or not 0<len(ident)<=256
+                    if (block.get('name') not in self.read_tools or not isinstance(ident,str) or not 0<len(ident)<=256
                         or len(self.tool_ids)>=64 or ident in self.tool_ids):raise StreamError('Unsupported content.')
                     self.tool_ids.add(ident);return None
-                if not isinstance(block, dict) or block.get('type') != 'text':
+                if not isinstance(block, dict) or block.get('type') not in ('text', 'thinking', 'redacted_thinking'):
                     raise StreamError('Unsupported content.')
                 return None
             if subtype == 'message_delta':
@@ -196,7 +216,7 @@ class Stream:
             body = message.get('message')
             blocks = body.get('content') if isinstance(body, dict) else None
             if not isinstance(blocks, list) or any(not isinstance(b,dict) or not (
-                b.get('type')=='text' or (b.get('type')=='tool_use' and b.get('name') in READ_TOOLS
+                b.get('type') in ('text','thinking','redacted_thinking') or (b.get('type')=='tool_use' and b.get('name') in self.read_tools
                                            and b.get('id') in self.tool_ids)) for b in blocks):
                 raise StreamError('Unsupported content.')
             return None  # Deltas already provided the text.
@@ -227,8 +247,10 @@ class Stream:
         return self.session
 
     def next_turn(self):
-        """Continue an existing synthetic stream after its completed result."""
-        if self.failed or not self.done or self.buffer or self.session is None:
+        """Continue the session after a completed result."""
+        if self.failed or not self.done or self.session is None:
             raise StreamError('Cannot continue stream.')
+        # A trailing record that started before this turn must still be metadata.
+        self.trailing_partial = bool(self.buffer)
         self.done = False
         self.output_size = 0

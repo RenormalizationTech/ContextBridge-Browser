@@ -9,7 +9,7 @@ import tempfile
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'native'))
 sys.path.insert(0,str(ROOT/'tests'))
-from agy_demo import profile
+from runtime import scratch_sandbox_profile
 from project_sandbox_probe import python_runtime
 
 WORKER=r'''import errno,json,os,subprocess,sys
@@ -43,11 +43,12 @@ def main():
     if sys.platform!='darwin':parser.error('requires macOS')
     pyroot,exe=python_runtime()
     with tempfile.TemporaryDirectory(prefix='agy-ask-control-',dir='/private/tmp') as tmp:
-        root=Path(tmp).resolve();scratch=root/'scratch';scratch.mkdir();home=root/'home';home.mkdir()
-        excluded=home/'Documents/ContextBridge/marker';excluded.parent.mkdir(parents=True)
+        root=Path(tmp).resolve();sessions=root/'.ContextBridge';sessions.mkdir(mode=0o700)
+        scratch=sessions/'active';scratch.mkdir();home=scratch/'home';home.mkdir()
+        excluded=sessions/'other-session/marker';excluded.parent.mkdir()
         outside=root/'outside';outside.write_bytes(b'fixture');excluded.write_bytes(b'fixture')
         env={'HOME':str(home),'TMPDIR':str(scratch),'PATH':'/usr/bin:/bin','LANG':'C'}
-        policy=profile(scratch,exe,home)+'\n(deny network*)\n(deny mach-lookup)\n(allow file-read* (subpath '+json.dumps(str(pyroot))+'))\n'
+        policy=scratch_sandbox_profile(scratch,exe)+'\n(deny network*)\n(allow file-read* (subpath '+json.dumps(str(pyroot))+'))\n'
         base=[str(exe),'-I','-S','-B','-c',WORKER,str(outside),str(excluded),str(scratch/'file')]
         try:
             positive=subprocess.run(base+['positive'],cwd=scratch,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=5)
@@ -58,7 +59,7 @@ def main():
             print('positive-controls: passed')
             result=subprocess.run(['/usr/bin/sandbox-exec','-p',policy,*base,'sandbox'],cwd=scratch,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=5)
             observed=json.loads(result.stdout) if result.returncode==0 and len(result.stdout)<4096 else None
-            expected={'outside_read':'allowed','outside_write':'denied','excluded_read':'denied',
+            expected={'outside_read':'denied','outside_write':'denied','excluded_read':'denied',
                       'excluded_write':'denied','scratch_write':'allowed','fork':'denied','exec':'denied'}
             passed=observed==expected and outside.read_bytes()==b'fixture' and excluded.read_bytes()==b'fixture'
             print('ask-controls:', 'passed' if passed else 'failed')

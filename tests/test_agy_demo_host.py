@@ -14,9 +14,12 @@ from host import read_message
 
 
 class AgyHostTests(unittest.TestCase):
+    provider = 'agy'
+    consent_key = 'agy-cli-v1'
+
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(prefix='agy-native-host-');self.addCleanup(self.tmp.cleanup)
-        self.p=subprocess.Popen([sys.executable,'-B',str(ROOT/'tests/agy_demo_fake_bootstrap.py')],cwd=self.tmp.name,
+        self.p=subprocess.Popen([sys.executable,'-B',str(ROOT/'tests/agy_demo_fake_bootstrap.py'),self.provider],cwd=self.tmp.name,
             env={'HOME':self.tmp.name,'TMPDIR':self.tmp.name,'PATH':'/usr/bin:/bin','LANG':'C'},
             stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,bufsize=0)
         self.addCleanup(self.stop)
@@ -30,8 +33,8 @@ class AgyHostTests(unittest.TestCase):
     def receive(self):
         self.assertTrue(select.select([self.p.stdout],[],[],5)[0]);return read_message(self.p.stdout)
     def select(self):
-        self.send({'type':'select_provider','provider':'agy'});self.assertEqual(self.receive()['consent'],'agy-local-read-v1')
-        self.send({'type':'consent','provider':'agy','grant':True});self.assertTrue(self.receive()['granted'])
+        self.send({'type':'select_provider','provider':self.provider});self.assertEqual(self.receive()['consent'],self.consent_key)
+        self.send({'type':'consent','provider':self.provider,'grant':True});self.assertTrue(self.receive()['granted'])
     def ask(self,q):
         self.send({'type':'ask','question':q,'page':{'source':'page','text':'synthetic','title':'fixture','origin':'https://example.invalid'},
                    'attachment':{'name':'fixture.txt','text':'synthetic'}})
@@ -41,7 +44,7 @@ class AgyHostTests(unittest.TestCase):
         self.ask('cancel fixture');self.assertEqual(self.receive()['type'],'delta');self.send({'type':'cancel'})
         self.assertEqual(self.receive()['status'],'interrupted')
     def test_context_without_consent_does_not_launch(self):
-        self.send({'type':'select_provider','provider':'agy'});self.receive()
+        self.send({'type':'select_provider','provider':self.provider});self.receive()
         self.ask('private fixture');self.assertEqual(self.receive()['type'],'error')
         self.assertFalse((Path(self.tmp.name)/'fixture-agy-started').exists())
     def test_disconnect_during_stream(self):
@@ -50,6 +53,11 @@ class AgyHostTests(unittest.TestCase):
     def test_cancel_racing_end_turn_reports_interrupted(self):
         self.select();self.ask('cancel complete fixture');self.assertEqual(self.receive()['type'],'delta')
         self.send({'type':'cancel'});self.assertEqual(self.receive()['status'],'interrupted')
+
+
+class CopilotHostTests(AgyHostTests):
+    provider = 'copilot'
+    consent_key = 'copilot-cli-v2'
 
 
 if __name__=='__main__':unittest.main()

@@ -20,4 +20,10 @@ for line in sys.stdin.buffer:
     if payload['question']=='tool fixture':
         print(json.dumps({'type':'stream_event','event':{'type':'content_block_start','content_block':{'type':'tool_use','name':'synthetic-secret'}}}),flush=True)
         time.sleep(30)
+    if payload['question']=='metadata fixture':
+        print(json.dumps({'type':'rate_limit_event','session_id':SESSION,
+                          'rate_limit_info':{'status':'allowed_warning'}}),flush=True)
     print(json.dumps({'type':'result','subtype':'success','is_error':False,'session_id':SESSION}),flush=True)
+    if payload['question']=='metadata fixture':
+        print(json.dumps({'type':'prompt_suggestion','session_id':SESSION,
+                          'suggestion':'synthetic-private'}),flush=True)

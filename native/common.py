@@ -11,6 +11,15 @@ class SessionError(Exception):
     pass
 
 
+def chat_preferences(value):
+    if not isinstance(value, dict) or value.keys() - {'model', 'effort'}:
+        raise SessionError('Invalid chat settings.')
+    for name in value.values():
+        if not isinstance(name, str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,199}', name):
+            raise SessionError('Invalid chat setting.')
+    return value.copy()
+
+
 def question_input(message):
     question = message.get("question")
     page = message.get("page")

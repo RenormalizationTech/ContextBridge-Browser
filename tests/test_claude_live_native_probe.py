@@ -30,18 +30,11 @@ class LiveProbeTests(unittest.TestCase):
     def test_launch_command_uses_real_host_and_ask_profile(self):
         cmd=probe.host_command('/fixture/claude')
         self.assertIn('--claude',cmd);self.assertEqual(cmd[cmd.index('--claude')+1],'/fixture/claude')
-        profile=probe.candidate_profile(Path('/fixture/scratch'),Path('/fixture/claude'),Path('/fixture/home'),
-                    Path('/fixture/sh'),Path('/fixture/security'),network=True)
-        self.assertIn('(deny file-write*)',profile)
-        self.assertIn('(deny process-exec)',profile)
-        self.assertIn('(allow file-read* (literal "/fixture/home/Library/Keychains/login.keychain-db"))',profile)
-        self.assertIn('(allow file-read*)',profile)
-        self.assertIn('(deny file-read* (subpath "/fixture/home/Documents/ContextBridge"))',profile)
         self.assertIn('native/host.py',probe.host_command('/fixture/claude')[2])
 
     def test_handshake_binds_provider_consent(self):
-        host=FakeHost([{'type':'provider_selected','provider':'claude','consent':'claude-local-read-v1',
-                        'protocol':'claude-ask-v1','attachment':'utf8-text-v1'},
+        host=FakeHost([{'type':'provider_selected','provider':'claude','consent':'claude-cli-v2',
+                        'protocol':'claude-ask-v4','attachment':'utf8-text-v1'},
                        {'type':'consent','provider':'claude','granted':True}])
         host.handshake()
         self.assertEqual(host.sent,[{'type':'select_provider','provider':'claude'},

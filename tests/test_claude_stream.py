@@ -55,6 +55,17 @@ class ClaudeStreamTests(unittest.TestCase):
         for event in events:output.extend(parser.feed(line(event)))
         self.assertEqual(output,[{'type':'delta','text':'hello'},{'type':'done'}]);self.assertEqual(parser.finish(),ID)
 
+    def test_reasoning_model_only_streams_visible_answer(self):
+        parser = Stream(read_tools=())
+        hidden = {'type': 'thinking', 'thinking': 'internal'}
+        frames = [init(),
+                  {'type':'stream_event','event':{'type':'content_block_start','content_block':hidden}},
+                  {'type':'stream_event','event':{'type':'content_block_delta','delta':{'type':'thinking_delta','thinking':'internal'}}},
+                  {'type':'stream_event','event':{'type':'content_block_delta','delta':{'type':'signature_delta','signature':'opaque'}}},
+                  delta('answer'), {'type':'assistant','message':{'content':[hidden,{'type':'text','text':'answer'}]}},
+                  result()]
+        self.assertEqual(parser.feed(b''.join(map(line, frames))), [{'type':'delta','text':'answer'},{'type':'done'}])
+
     def test_session_checks_at_lifecycle_boundaries(self):
         for event in (init(),dict(delta('x'),session_id=OTHER),
                       {'type':'assistant','session_id':OTHER,'message':{'content':[{'type':'text','text':'x'}]}},result(OTHER)):
@@ -74,6 +85,53 @@ class ClaudeStreamTests(unittest.TestCase):
         self.assertEqual(parser.finish(),ID)
         with self.assertRaises(StreamError):parser.feed(line(delta('late')))
         with self.assertRaises(StreamError):Stream(expected_session=OTHER).feed(line(init()))
+
+    def test_turn_metadata_does_not_undo_completion_or_break_followup(self):
+        rate_limit = {'type':'rate_limit_event','session_id':ID,
+                      'rate_limit_info':{'status':'allowed_warning'}}
+        suggestion = {'type':'prompt_suggestion','session_id':ID,'suggestion':'synthetic-private'}
+        wire = b''.join(map(line, [init(), delta('answer'), rate_limit, result(), suggestion, rate_limit]))
+        for chunk_size in (1, len(wire)):
+            with self.subTest(chunk_size=chunk_size):
+                parser = Stream(read_tools=())
+                output = []
+                for offset in range(0, len(wire), chunk_size):
+                    output.extend(parser.feed(wire[offset:offset + chunk_size]))
+                self.assertEqual(output, [{'type':'delta','text':'answer'}, {'type':'done'}])
+                self.assertEqual(parser.finish(), ID)
+                parser.next_turn()
+                self.assertEqual(parser.feed(line(delta('follow-up')) + line(result())),
+                                 [{'type':'delta','text':'follow-up'}, {'type':'done'}])
+
+    def test_terminal_metadata_checks_shape_and_session_without_leaking_payload(self):
+        suggestion = {'type':'prompt_suggestion','session_id':ID,'suggestion':'synthetic-private'}
+        rate_limit = {'type':'rate_limit_event','session_id':ID,'rate_limit_info':{'status':'allowed'}}
+        for event, category in ((dict(suggestion, session_id=OTHER), 'session_mismatch'),
+                                (dict(suggestion, suggestion={}), 'invalid_event'),
+                                (dict(rate_limit, rate_limit_info={'status':'synthetic-private'}), 'invalid_event')):
+            with self.subTest(event=event['type'], category=category):
+                parser = Stream()
+                parser.feed(line(init()) + line(result()))
+                with self.assertRaises(StreamError) as error:
+                    parser.feed(line(event))
+                self.assertEqual(error.exception.category, category)
+                self.assertNotIn('synthetic-private', str(error.exception))
+
+    def test_partial_trailing_record_cannot_become_output_for_a_followup(self):
+        suggestion = {'type':'prompt_suggestion','session_id':ID,'suggestion':'synthetic-private'}
+        for event in (suggestion, delta('stale text')):
+            with self.subTest(kind=event['type']):
+                first, trailing = line(init()) + line(result()), line(event)
+                parser = Stream()
+                self.assertEqual(parser.feed(first + trailing[:12]), [{'type':'done'}])
+                parser.next_turn()
+                remaining = trailing[12:] + line(delta('follow-up')) + line(result())
+                if event is suggestion:
+                    self.assertEqual(parser.feed(remaining), [{'type':'delta','text':'follow-up'}, {'type':'done'}])
+                else:
+                    with self.assertRaises(StreamError) as error:
+                        parser.feed(remaining)
+                    self.assertEqual(error.exception.category, 'unexpected_event')
 
     def test_rejects_tool_requests_and_unexpected_events_without_details(self):
         cases=[{'type':'stream_event','event':{'type':'content_block_start','content_block':{'type':'tool_use','name':'private'}}},

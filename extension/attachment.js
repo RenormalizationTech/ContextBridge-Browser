@@ -1,9 +1,10 @@
 const MAX_BYTES = 16 * 1024;
-const EXTENSIONS = /\.(txt|md|markdown|csv|tsv|json|tex)$/i;
+export const TEXT_EXTENSIONS = [".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".tex"];
 const BAD_CONTROLS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u;
 
 export async function readAttachment(file) {
-  if (!file || !EXTENSIONS.test(file.name) || file.name.length > 200 || !file.name.isWellFormed() ||
+  if (!file || !TEXT_EXTENSIONS.some((extension) => file.name.toLowerCase().endsWith(extension)) ||
+      file.name.length > 200 || !file.name.isWellFormed() ||
       /[/\\]/u.test(file.name) || BAD_CONTROLS.test(file.name)) {
     throw new Error("Choose a .txt, .md, .markdown, .csv, .tsv, .json, or .tex file with a valid name.");
   }
@@ -17,6 +18,18 @@ export async function readAttachment(file) {
   }
   if (!text.trim() || BAD_CONTROLS.test(text)) throw new Error("The file must contain text without binary control characters.");
   return { name: file.name, text };
+}
+
+export async function readProjectAttachment(directory, handle) {
+  const parts = await directory.resolve(handle);
+  if (!parts?.length || parts.some((part) => !part || part.startsWith(".") ||
+      /[/\\]/u.test(part) || BAD_CONTROLS.test(part) || !part.isWellFormed() ||
+      /^(?:node_modules|credentials?|secrets?|id_(?:rsa|ed25519|ecdsa|dsa))(?:[._-]|$)/i.test(part))) {
+    throw new Error("Choose a non-hidden, non-credential text file inside the selected project.");
+  }
+  const file = await handle.getFile();
+  const attachment = await readAttachment(file);
+  return { attachment, label: parts.join("/"), size: file.size };
 }
 
 export function fitsNativeMessage(message) {

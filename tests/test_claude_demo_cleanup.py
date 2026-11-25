@@ -1,7 +1,5 @@
 """Synthetic held-group and failure controls; no Claude or credentials."""
-import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -10,7 +8,6 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'native'))
 import claude_demo
-from common import SessionError
 
 
 class CleanupTests(unittest.TestCase):
@@ -95,18 +92,21 @@ class CleanupTests(unittest.TestCase):
 
     def test_launch_redirects_documented_internal_temp_to_owned_scratch(self):
         with tempfile.TemporaryDirectory(prefix='claude-temp-env-') as tmp:
-            root=Path(tmp);home=root/'home';home.mkdir();scratch=root/'scratch';scratch.mkdir()
+            root=Path(tmp);scratch=root/'scratch';scratch.mkdir()
             executable=root/'fake-cli';executable.write_text('synthetic')
-            with patch.object(claude_demo.Path,'home',return_value=home), \
-                 patch.object(claude_demo,'checked_version') as version, \
+            with patch.dict(claude_demo.os.environ, {'HOME':str(root), 'CLAUDE_CONFIG_DIR':str(root/'native-config'), 'PATH':'/fixture/bin'}, clear=True), \
                  patch.object(claude_demo,'owned_launch',return_value='fake') as launch:
                 self.assertEqual(claude_demo.launch(str(executable),scratch),'fake')
             env=launch.call_args.args[2]
             self.assertEqual(env['TMPDIR'],str(scratch))
             self.assertEqual(env['CLAUDE_CODE_TMPDIR'],str(scratch))
-            self.assertEqual(version.call_args.args[2],env)
-            profile=launch.call_args.args[0][2]
-            self.assertNotIn('(allow file-read* (subpath "/private/tmp"))',profile)
+            self.assertEqual(env['HOME'],str(root))
+            self.assertEqual(env['CLAUDE_CONFIG_DIR'],str(root/'native-config'))
+            self.assertEqual(env['PATH'],'/fixture/bin')
+            args=launch.call_args.args[0]
+            self.assertEqual(args[0],str(executable.resolve()))
+            self.assertEqual(args[args.index('--tools')+1],'')
+            launch.assert_called_once()
 
     def test_unverified_group_retains_scratch(self):
         fake=type('Fake',(),{'pid':123,'stdin':None,'stdout':None,'stderr':None})()
@@ -114,23 +114,5 @@ class CleanupTests(unittest.TestCase):
              patch.object(claude_demo.shutil,'rmtree') as remove:
             self.assertFalse(claude_demo.stop(fake,Path('/synthetic/scratch')))
         remove.assert_not_called()
-
-    def test_version_check_owns_group_and_requires_success(self):
-        with tempfile.TemporaryDirectory(prefix='claude-version-fixture-') as scratch:
-            for output,code,expected in [('2.1.330 (Claude Code)',0,True),('2.1.331 (Claude Code)',0,False),('2.1.330 (Claude Code)',1,False)]:
-                def launch(_command,_scratch,_env,*,status_pipe):
-                    self.assertTrue(status_pipe)
-                    r,w=os.pipe();os.close(w)
-                    try:
-                        script='import sys;print(sys.argv[1]);sys.exit(int(sys.argv[2]))'
-                        return subprocess.Popen([sys.executable,'-B',str(ROOT/'native/experimental/sdk_group.py'),str(r),
-                            sys.executable,'-c',script,output,str(code)],cwd=scratch,stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE,stderr=subprocess.PIPE,pass_fds=(r,),start_new_session=True,bufsize=0)
-                    finally:os.close(r)
-                with self.subTest(code=code,expected=expected),patch.object(claude_demo,'owned_launch',side_effect=launch):
-                    if expected:claude_demo.checked_version(['a','b','c','d'],Path(scratch),{})
-                    else:
-                        with self.assertRaises(SessionError):claude_demo.checked_version(['a','b','c','d'],Path(scratch),{})
-
 
 if __name__=='__main__':unittest.main()

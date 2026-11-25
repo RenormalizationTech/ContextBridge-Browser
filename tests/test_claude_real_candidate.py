@@ -8,7 +8,8 @@ ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'native'))
 sys.path.insert(0,str(ROOT/'native/experimental'))
 from common import SessionError
-from claude_real_candidate import prepare, user_frame
+from claude_real_candidate import prepare
+from claude_demo import user_frame
 
 
 class CandidateTests(unittest.TestCase):

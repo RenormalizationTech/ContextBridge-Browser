@@ -85,14 +85,14 @@ class RegisterCopyTests(unittest.TestCase):
         self.assertIn(str(first[0] / 'host.py'),old)
 
     def test_default_registration_still_uses_checkout(self):
-        auth=self.root/'synthetic-auth';auth.write_text('fixture')
-        argv=['register.py','--codex','/fixture-codex','--auth-file',str(auth)]
+        argv=['register.py','--codex','/fixture-codex']
         with patch.object(register.Path,'home',return_value=self.root),patch.object(register.sys,'platform','darwin'), \
              patch.object(register.sys,'argv',argv),patch.object(register,'native_executable',return_value=True), \
              contextlib.redirect_stdout(io.StringIO()):
             register.main()
         owner=self.support/'ContextBridge Browser'
         self.assertIn(str(ROOT/'native/host.py'),(owner/'native-host').read_text())
+        self.assertNotIn('--auth-file',(owner/'native-host').read_text())
         self.assertFalse((owner/'helper-releases').exists())
 
     def test_claude_registration_requires_explicit_absolute_executable(self):
@@ -140,26 +140,22 @@ class RegisterCopyTests(unittest.TestCase):
                 with self.assertRaises(SystemExit):self.register()
         self.assertEqual(launcher.read_text(),before)
         self.assertEqual(len(list(releases.iterdir())),2)
-        self.assertTrue(any((path/'host.py').is_file() and (path/'experimental/sdk_bridge/bridge.mjs').is_file()
+        self.assertTrue(any((path/'host.py').is_file() and (path/'copilot_cli.py').is_file()
                             for path in releases.iterdir()))
 
     @unittest.skipUnless(sys.platform=='darwin' and os.uname().machine=='arm64','macOS arm64 fixture')
-    def test_copied_helper_selects_copilot_without_invoking_fake_gh(self):
-        sdk=self.root/'sdk/node_modules/@microsoft/copilot-sdk'
-        platform=self.root/'sdk/node_modules/@microsoft/copilot-sdk-darwin-arm64'
-        sdk.mkdir(parents=True);(platform/'prebuilds/darwin-arm64').mkdir(parents=True)
-        (sdk/'package.json').write_text(json.dumps({'version':'2.0.1','copilotRuntime':{'version':'1.0.114'}}))
-        (platform/'package.json').write_text(json.dumps({'version':'2.0.1'}))
-        runtime=platform/'prebuilds/darwin-arm64/copilot-runtime';shutil.copyfile('/bin/cat',runtime);runtime.chmod(0o700)
-        node=self.root/'node';node.write_text('#!/bin/sh\nprintf "v24.16.0\\n"\n');node.chmod(0o700)
-        marker=self.root/'gh-called';gh=self.root/'gh';gh.write_text('#!/bin/sh\ntouch '+str(marker)+'\n');gh.chmod(0o700)
-        auth=self.root/'synthetic-auth';auth.write_text('fixture')
-        argv=['register.py','--codex','/fixture-codex','--auth-file',str(auth),'--install-helper-copy',
-              '--copilot-sdk-dir',str(self.root/'sdk'),'--copilot-node',str(node),'--copilot-gh',str(gh)]
+    def test_copied_helper_selects_copilot_before_launch(self):
+        marker=self.root/'copilot-called'
+        copilot=self.root/'copilot'
+        copilot.write_text('#!/bin/sh\ntouch '+str(marker)+'\n')
+        copilot.chmod(0o700)
+        argv=['register.py','--install-helper-copy','--copilot',str(copilot)]
         with patch.object(register.Path,'home',return_value=self.root),patch.object(register.sys,'argv',argv), \
+             patch.object(register.shutil,'which',return_value=None), \
              patch.object(register,'native_executable',return_value=True),contextlib.redirect_stdout(io.StringIO()):
             register.main()
         launcher=self.support/'ContextBridge Browser/native-host'
+        self.assertNotIn('--auth-file', launcher.read_text())
         p=subprocess.Popen([str(launcher),'chrome-extension://fcjinofeobipejiohnocpdimiebjdhji/'],
                            stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0,
                            env={'HOME':str(self.root),'TMPDIR':str(self.root),'PATH':'/usr/bin:/bin','LANG':'C'})
@@ -169,7 +165,7 @@ class RegisterCopyTests(unittest.TestCase):
             self.assertTrue(select.select([p.stdout],[],[],5)[0])
             length=struct.unpack('=I',p.stdout.read(4))[0]
             self.assertEqual(json.loads(p.stdout.read(length)),{'type':'provider_selected','provider':'copilot',
-                             'attachment':'utf8-text-v1','consent':'gh-token-v1'})
+                             'attachment':'utf8-text-v1','consent':'copilot-cli-v2','protocol':'copilot-cli-acp-v2'})
             self.assertFalse(marker.exists())
             p.stdin.close();self.assertEqual(p.wait(timeout=5),0);self.assertFalse(marker.exists())
         finally:

@@ -22,7 +22,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from runtime import sandbox_profile
+from runtime import sandbox_profile, session_root
 
 BRIDGE = Path(__file__).resolve().parent / 'sdk_bridge' / 'bridge.mjs'
 GROUP = Path(__file__).resolve().parent / 'sdk_group.py'
@@ -73,7 +73,7 @@ class Supervisor:
     def start(self):
         if self.base is not None:
             raise RuntimeError('Supervisor already started.')
-        self.base = Path(tempfile.mkdtemp(prefix='contextbridge-sdk-supervisor-')).resolve()
+        self.base = Path(tempfile.mkdtemp(prefix='contextbridge-sdk-supervisor-', dir=session_root())).resolve()
         try:
             os.chmod(self.base, 0o700)
             scratch, code = self.base / 'scratch', self.base / 'code'

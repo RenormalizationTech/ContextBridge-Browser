@@ -9,34 +9,43 @@
 </head>
 <body>
   <header>
-    <div><h1>ContextBridge</h1><span class="subtitle">Page only</span></div>
+    <h1 class="visually-hidden">ContextBridge Ask</h1>
+    <label class="visually-hidden" for="provider">Agent</label>
+    <select id="provider"><option value="codex">Codex</option><option value="claude">Claude Code</option><option value="agy">Antigravity</option><option value="copilot">GitHub Copilot</option></select>
     <button type="button" id="reset">New chat</button>
   </header>
   <main id="transcript" aria-label="Conversation"></main>
   <form id="composer">
     <p id="status" role="status"></p>
-    <label for="provider">Provider</label>
-    <select id="provider"><option value="codex">Codex</option><option value="claude">Claude Code (experimental; opt-in)</option><option value="agy">Antigravity (experimental; opt-in)</option><option value="copilot">Copilot (experimental)</option></select>
     <div id="context" role="status" aria-atomic="true">
       <strong id="context-source">Page context</strong>
       <span id="context-text">Checking the current tab…</span>
+      <span id="local-access" hidden>Antigravity’s tools may read local files.</span>
     </div>
     <label for="question">Ask about this page</label>
     <textarea id="question" rows="3" maxlength="4000" required aria-describedby="shortcuts" placeholder="What would you like to know?"></textarea>
-    <label for="attachment">Attach one text file (optional)</label>
-    <input id="attachment" type="file" accept=".txt,.md,.markdown,.csv,.tsv,.json,.tex" aria-describedby="attachment-note">
-    <div id="attachment-info" hidden><span id="attachment-name"></span> <button id="attachment-remove" type="button">Remove</button></div>
-    <p id="attachment-note" class="note">UTF-8 text, up to 16 KiB. The file is sent with this message and may remain in the conversation until New chat.</p>
-    <p class="note">Sending shares your question, the current page text or selection, and any selected file with the selected provider.</p>
-    <div class="settings">
-      <label>Model<select id="model" aria-describedby="model-status" disabled><option>Default model</option></select></label>
-      <label>Effort<select id="effort" aria-describedby="model-status" disabled><option>Default effort</option></select></label>
+    <div id="project-controls" hidden>
+      <div class="project-actions">
+        <button id="project-choose" type="button">Choose project folder</button>
+        <button id="project-file" type="button" hidden aria-label="Add a project file">@file</button>
+        <button id="project-clear" type="button" hidden>Leave project</button>
+      </div>
+      <p id="project-status" class="note" role="status" hidden></p>
+      <div id="attachment-info" hidden><span id="attachment-name"></span> <button id="attachment-remove" type="button">Remove</button></div>
     </div>
-    <p id="model-status" class="note" role="status" hidden></p>
+    <details id="model-settings">
+      <summary>Model &amp; effort</summary>
+      <div class="settings">
+        <label>Model<select id="model" aria-describedby="model-status" disabled><option>Default model</option></select></label>
+        <label>Effort<select id="effort" aria-describedby="model-status" disabled><option>Default effort</option></select></label>
+      </div>
+      <p id="settings-lock" class="note" hidden>Start a new chat to change these settings.</p>
+      <p id="model-status" class="note" role="status" hidden></p>
+    </details>
     <div class="controls">
       <span id="shortcuts">Enter to send · Shift+Enter for a new line</span>
       <button type="button" id="cancel" hidden>Cancel</button>
-      <button type="submit" id="send" aria-keyshortcuts="Enter Meta+Enter Control+Enter">Send</button>
+      <button type="submit" id="send" title="Send your question and current context to the selected agent" aria-keyshortcuts="Enter Meta+Enter Control+Enter">Send</button>
     </div>
   </form>
 </body>

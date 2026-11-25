@@ -18,13 +18,12 @@ import time
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'native'))
 sys.path.insert(0,str(ROOT/'native/experimental'))
-from claude_sandbox import candidate_profile
 from claude_stream import RETRY_REASONS, RESULT_SUBTYPES, STARTUP_FAILURES
 
 MAX_FRAME=1024*1024
 MAX_TEXT=256*1024
 TURN_TIMEOUT=45
-DIAGNOSTICS=frozenset(('cleanup_unverified','version_rejected','executable_unavailable','turn_timeout',
+DIAGNOSTICS=frozenset(('cleanup_unverified','sign_in_unavailable','version_rejected','executable_unavailable','turn_timeout',
     'stream_closed','incomplete_response','unexpected_output','invalid_request','session_error',
     'launch_failure','transport_failure','stderr_authentication_hint','stderr_permission_hint',
     'stderr_cwd_permission_hint','stderr_process_permission_hint','stderr_file_permission_hint','stderr_ambiguous_permission_hint',
@@ -122,7 +121,7 @@ class Host:
         self.send({'type':'select_provider','provider':'claude'})
         event=self.receive(time.monotonic()+10)
         if (event.get('type'),event.get('provider'),event.get('consent'),event.get('protocol'),event.get('attachment')) != (
-                'provider_selected','claude','claude-local-read-v1','claude-ask-v1','utf8-text-v1'):
+                'provider_selected','claude','claude-cli-v2','claude-ask-v4','utf8-text-v1'):
             raise FixtureFailure('selection_failed')
         self.send({'type':'consent','provider':'claude','grant':True})
         event=self.receive(time.monotonic()+10)
@@ -174,9 +173,7 @@ def main(argv=None):
     root=None;process=None;clean=False;result_code=1
     try:
         root=Path(tempfile.mkdtemp(prefix='claude-live-native-',dir='/private/tmp')).resolve()
-        env={'HOME':str(Path.home()),'TMPDIR':str(root),'PATH':'/usr/bin:/bin','LANG':'C','NO_COLOR':'1'}
-        for key in ('USER','LOGNAME','SHELL','__CF_USER_TEXT_ENCODING','XPC_SERVICE_NAME','XPC_FLAGS'):
-            if key in os.environ:env[key]=os.environ[key]
+        env={**os.environ,'TMPDIR':str(root)}
         process=subprocess.Popen(host_command(args.claude),cwd=root,env=env,stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True,bufsize=0)
         os.set_blocking(process.stdin.fileno(),False);os.set_blocking(process.stdout.fileno(),False)
@@ -206,10 +203,8 @@ def main(argv=None):
             try:process.stdout.close()
             except OSError:pass
         if root is not None:
-            try:remaining=any(root.glob('contextbridge-claude-*'))
-            except OSError:remaining=True
-            if clean and not remaining:
-                try:shutil.rmtree(root);print('cleanup: host_stopped_scratch_removed; escaped_descendants_unverified',flush=True)
+            if clean:
+                try:shutil.rmtree(root);print('cleanup: host_stopped_fixture_removed; session_cleanup_unverified',flush=True)
                 except OSError:
                     result_code=1;print('cleanup: removal_failed; fixture path',root,flush=True)
             else:

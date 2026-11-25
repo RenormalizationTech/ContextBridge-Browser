@@ -12,15 +12,13 @@ import stat
 import sys
 import tempfile
 
-from runtime import HOST_NAME
+from runtime import HOST_NAME, native_executable
 
 HELPER_FILES = (
-    'host.py', 'codex.py', 'common.py', 'runtime.py', 'copilot_demo.py', 'copilot_output.py', 'claude_demo.py', 'agy_demo.py',
-    'experimental/copilot_native.py', 'experimental/sdk_supervisor.py', 'experimental/sdk_group.py',
-    'experimental/claude_stream.py', 'experimental/claude_sandbox.py', 'experimental/claude_group.py',
-    'experimental/claude_real_candidate.py', 'experimental/claude_request_fixture.py',
+    'host.py', 'codex.py', 'common.py', 'runtime.py', 'copilot_cli.py', 'copilot_output.py', 'claude_demo.py', 'agy_demo.py',
+    'experimental/sdk_group.py',
+    'experimental/claude_stream.py', 'experimental/claude_group.py',
     'experimental/copilot_acp.py',
-    'experimental/sdk_bridge/bridge.mjs',
 )
 
 
@@ -71,17 +69,6 @@ def install_helper_copy(source, app_support):
     return release / 'host.py'
 
 
-def native_executable(path):
-    if not path or not os.access(path, os.X_OK):
-        return False
-    # Thin and universal Mach-O headers. A script wrapper would need to launch
-    # its interpreter, which the helper's sandbox blocks.
-    with open(path, "rb") as file:
-        magic = file.read(4).hex()
-    return magic in {"feedface", "cefaedfe", "feedfacf", "cffaedfe",
-                     "cafebabe", "bebafeca", "cafebabf", "bfbafeca"}
-
-
 def write_file(path, content, mode):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
@@ -97,27 +84,26 @@ def write_file(path, content, mode):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--codex", default=shutil.which("codex"), help="Native Codex executable")
-    default_home = Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex"))
-    parser.add_argument("--auth-file", type=Path, default=default_home / "auth.json")
-    parser.add_argument("--copilot-sdk-dir", help="Opt in to the pinned experimental Copilot SDK")
-    parser.add_argument("--copilot-node", help="Absolute trusted Node executable")
-    parser.add_argument("--copilot-gh", help="Absolute trusted gh executable")
-    parser.add_argument("--claude", help="Opt in to experimental Claude Code using an absolute native executable")
-    parser.add_argument("--agy", help="Opt in to experimental Antigravity using an absolute native executable")
+    parser.add_argument("--codex", help="Native Codex executable")
+    parser.add_argument("--auth-file", type=Path, help="Existing file-backed Codex CLI login")
+    parser.add_argument("--copilot", help="Absolute native GitHub Copilot executable")
+    parser.add_argument("--claude", help="Absolute native Claude Code executable")
+    parser.add_argument("--agy", help="Absolute native Antigravity executable")
     parser.add_argument("--install-helper-copy", action="store_true",
                         help="Install a private helper snapshot under Application Support")
     args = parser.parse_args()
     if sys.platform != "darwin":
         parser.error("The demo helper requires macOS.")
+    codex = args.codex or shutil.which("codex")
     try:
-        executable_ok = native_executable(args.codex)
+        executable_ok = bool(codex and native_executable(codex))
     except OSError:
         executable_ok = False
-    if not executable_ok:
-        parser.error("Supply a standalone macOS Codex binary with --codex.")
-    if not args.auth_file.is_file():
-        parser.error("A file-backed Codex CLI login is required. See README.md.")
+    codex_ready = executable_ok and (args.auth_file is None or args.auth_file.is_file())
+    if not codex_ready and (args.codex or args.auth_file or not (args.claude or args.agy or args.copilot)):
+        if not executable_ok:
+            parser.error("Supply a standalone macOS Codex binary with --codex or select another CLI.")
+        parser.error("The explicitly selected Codex auth file is unavailable.")
     if args.claude:
         try: claude_ok = Path(args.claude).is_absolute() and native_executable(args.claude)
         except OSError: claude_ok = False
@@ -126,11 +112,10 @@ def main():
         try: agy_ok = Path(args.agy).is_absolute() and native_executable(args.agy)
         except OSError: agy_ok = False
         if not agy_ok: parser.error("Antigravity requires an absolute standalone macOS executable.")
-    copilot = (args.copilot_sdk_dir, args.copilot_node, args.copilot_gh)
-    if any(copilot):
-        from copilot_demo import valid_configuration
-        if not all(copilot) or not valid_configuration(*copilot):
-            parser.error("Copilot requires macOS arm64 and absolute paths to the pinned SDK, Node and gh.")
+    if args.copilot:
+        try: copilot_ok = Path(args.copilot).is_absolute() and native_executable(args.copilot)
+        except OSError: copilot_ok = False
+        if not copilot_ok: parser.error("Copilot requires an absolute standalone macOS executable.")
     root = Path(__file__).resolve().parent.parent
     extension = json.loads((root / "extension/manifest.json").read_text(encoding="utf-8"))
     digest = hashlib.sha256(base64.b64decode(extension["key"])).hexdigest()[:32]
@@ -144,18 +129,19 @@ def main():
             helper = install_helper_copy(root / 'native', app_support)
         except (OSError, ValueError) as error:
             parser.error(f"Could not install helper snapshot: {error}")
-    command = [sys.executable, "-B", str(helper),
-               "--codex", str(Path(args.codex).absolute()),
-               "--auth-file", str(args.auth_file.absolute()), "--extension-id", extension_id]
-    if all(copilot):
-        command.extend(["--copilot-sdk-dir", args.copilot_sdk_dir,
-                        "--copilot-node", args.copilot_node, "--copilot-gh", args.copilot_gh])
+    command = [sys.executable, "-B", str(helper), "--extension-id", extension_id]
+    if codex_ready:
+        command.extend(["--codex", str(Path(codex).absolute())])
+        if args.auth_file:
+            command.extend(["--auth-file", str(args.auth_file.absolute())])
+    if args.copilot:command.extend(["--copilot",args.copilot])
     if args.claude:command.extend(["--claude",args.claude])
     if args.agy:command.extend(["--agy",args.agy])
-    write_file(launcher, '#!/bin/sh\nexec ' + shlex.join(command) + ' "$@"\n', 0o700)
+    path = shlex.quote(os.environ.get('PATH') or os.defpath)
+    write_file(launcher, f'#!/bin/sh\nexport PATH={path}\nexec ' + shlex.join(command) + ' "$@"\n', 0o700)
     manifest = json.dumps({
         "name": HOST_NAME,
-        "description": "ContextBridge Browser Codex helper",
+        "description": "ContextBridge Browser CLI helper",
         "path": str(launcher),
         "type": "stdio",
         "allowed_origins": [f"chrome-extension://{extension_id}/"],

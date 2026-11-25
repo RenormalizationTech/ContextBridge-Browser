@@ -1,6 +1,7 @@
-"""Native Messaging bridge for a single ephemeral Codex conversation."""
+"""Native Messaging bridge for a single local CLI conversation."""
 
 import argparse
+from importlib import import_module
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ import threading
 
 from common import SessionError
 from codex import Session, read_rpc
-from runtime import launch
+from runtime import chat_root, discover_provider, launch
 
 MAX_MESSAGE = 256 * 1024
 _browser_write_lock = threading.Lock()
@@ -85,14 +86,15 @@ def close_process(process):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--codex", required=True)
-    parser.add_argument("--auth-file", required=True)
+    parser.add_argument("--codex")
+    parser.add_argument("--auth-file")
     parser.add_argument("--extension-id", required=True)
     parser.add_argument("--copilot-sdk-dir")
     parser.add_argument("--copilot-node")
     parser.add_argument("--copilot-gh")
-    parser.add_argument("--claude", help="Explicitly enable experimental Claude Code")
-    parser.add_argument("--agy", help="Explicitly enable experimental Antigravity")
+    parser.add_argument("--copilot", help="Path to installed GitHub Copilot CLI")
+    parser.add_argument("--claude", help="Path to installed Claude Code")
+    parser.add_argument("--agy", help="Path to installed Antigravity")
     parser.add_argument("origin")
     parser.add_argument("browser_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -120,29 +122,26 @@ def main():
         elif first.get("type") == "ask":
             # Advertise on this chat connection, including attachment-free chats.
             send_browser(type="capabilities", attachment="utf8-text-v1")
-        if first.get("type") == "select_provider":
-            if first.get("provider") == "claude":
-                if not args.claude:
-                    send_browser(type="error",message="Claude Code is unavailable in this helper.")
-                    return 0
-                from claude_demo import run
-                run(first, lambda:read_message(sys.stdin.buffer.raw), send_browser, args.claude,
-                    output_fd=sys.stdout.fileno())
+        if first.get("type") == "select_provider" or (first.get("type") == "models" and "provider" in first):
+            provider = first.get("provider")
+            providers = {"claude": ("Claude Code", "claude_demo"),
+                         "agy": ("Antigravity", "agy_demo"),
+                         "copilot": ("Copilot CLI", "copilot_cli")}
+            if not isinstance(provider, str) or provider not in providers:
+                send_browser(type="error", message="Unsupported provider.")
                 return 0
-            if first.get("provider") == "agy":
-                if not args.agy:
-                    send_browser(type="error", message="Antigravity is unavailable in this helper.")
-                    return 0
-                from agy_demo import run
-                run(first,lambda:read_message(sys.stdin.buffer.raw),send_browser,args.agy,
-                    output_fd=sys.stdout.fileno())
+            label, module = providers[provider]
+            executable = getattr(args, provider) or discover_provider(provider)
+            if not executable:
+                send_browser(type="error", message=f"{label} is unavailable in this helper.")
                 return 0
-            from copilot_demo import run
-            run(first, lambda: read_message(sys.stdin.buffer.raw), send_browser,
-                args.copilot_sdk_dir, args.copilot_node, args.copilot_gh,
-                output_fd=sys.stdout.fileno())
+            import_module(module).run(first, lambda: read_message(sys.stdin.buffer.raw), send_browser,
+                                      executable, output_fd=sys.stdout.fileno())
             return 0
-        with tempfile.TemporaryDirectory(prefix="contextbridge-browser-") as scratch:
+        if not args.codex:
+            send_browser(type="error", message="Codex is unavailable in this helper. Register a Codex CLI login to use it.")
+            return 0
+        with tempfile.TemporaryDirectory(prefix="contextbridge-browser-", dir=chat_root()) as scratch:
             process, work = launch(Path(scratch).resolve(), args.codex, args.auth_file)
             codex_reader = None
             try:

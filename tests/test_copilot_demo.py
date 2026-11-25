@@ -20,6 +20,18 @@ import copilot_demo
 from host import read_message
 
 
+def legacy_fixture_command(sdk, node, gh):
+    # Exercise the retired SDK adapter directly with a synthetic credential.
+    bootstrap = (
+        "import sys; sys.path.insert(0, sys.argv.pop(1)); "
+        "import host, copilot_demo; "
+        "reader = lambda: host.read_message(sys.stdin.buffer.raw); "
+        "copilot_demo.run(reader(), reader, host.send_browser, *sys.argv[1:], "
+        "output_fd=sys.stdout.fileno())"
+    )
+    return [sys.executable, '-B', '-c', bootstrap, str(ROOT/'native'), str(sdk), str(node), str(gh)]
+
+
 class DemoTests(unittest.TestCase):
     def test_node_version_gate_rejects_unsupported_before_consent(self):
         with patch.object(copilot_demo.sys,'platform','darwin'), \
@@ -46,10 +58,10 @@ class DemoTests(unittest.TestCase):
                 self.assertNotIn('private',repr(events))
 
     def test_only_known_credential_failures_are_reported(self):
-        cases=[(copilot_demo.CredentialUnavailable(), 'Copilot sign-in is unavailable. Check your gh login.'),
-               (copilot_demo.CredentialDeadline(), 'Copilot sign-in timed out. Check your gh login and try again.'),
-               (copilot_demo.SessionError('synthetic-private-error'), 'The Copilot helper could not start.')]
-        for failure,expected in cases:
+        cases=[(copilot_demo.CredentialUnavailable(), 'Copilot sign-in is unavailable. Check your gh login.', 'sign_in_unavailable'),
+               (copilot_demo.CredentialDeadline(), 'Copilot sign-in timed out. Check your gh login and try again.', 'sign_in_timeout'),
+               (copilot_demo.SessionError('synthetic-private-error'), 'The Copilot helper could not start.', None)]
+        for failure,expected,diagnostic in cases:
             with self.subTest(failure=type(failure).__name__):
                 messages=queue.Queue();events=[]
                 messages.put({'type':'consent','provider':'copilot','grant':True})
@@ -58,7 +70,9 @@ class DemoTests(unittest.TestCase):
                     copilot_demo.run({'type':'select_provider','provider':'copilot'},lambda:messages.get(timeout=3),
                                      lambda **event:events.append(event),'sdk','node','gh')
                 messages.put(None)
-                self.assertEqual(events[-1],{'type':'error','message':expected})
+                self.assertEqual([event['type'] for event in events], ['provider_selected','error'])
+                self.assertEqual(events[-1]['message'],expected)
+                self.assertEqual(events[-1].get('diagnostic'),diagnostic)
                 self.assertNotIn('synthetic-private-error',repr(events))
 
     def test_fake_gh_is_piped_without_logging(self):
@@ -134,9 +148,7 @@ print(json.dumps({'type':'delta','text':' continued'}),flush=True)
 print(json.dumps({'type':'done','status':'completed'}),flush=True)
 for line in sys.stdin: pass
 ''');node.chmod(0o700)
-            command=[sys.executable,'-B',str(ROOT/'native/host.py'),'--codex','/unused','--auth-file','/unused',
-                     '--extension-id','fixture','--copilot-sdk-dir',str(root),'--copilot-node',str(node),
-                     '--copilot-gh',str(gh),'chrome-extension://fixture/']
+            command=legacy_fixture_command(root, node, gh)
             env={'HOME':tmp,'PATH':'/usr/bin:/bin','LANG':'en_US.UTF-8'}
             with subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env=env,bufsize=0) as process:
                 def send(value):
@@ -176,9 +188,7 @@ print(json.dumps({'type':'delta','text':'x'*2000}),flush=True)
 Path(EMITTED).write_text('sent')
 time.sleep(30)
 '''.replace('GROUP',repr(str(groupfile))).replace('EMITTED',repr(str(emitted))));node.chmod(0o700)
-                cmd=[sys.executable,'-B',str(ROOT/'native/host.py'),'--codex','/unused','--auth-file','/unused',
-                     '--extension-id','fixture','--copilot-sdk-dir',str(root),'--copilot-node',str(node),
-                     '--copilot-gh',str(gh),'chrome-extension://fixture/']
+                cmd=legacy_fixture_command(root, node, gh)
                 browser_r,browser_w=os.pipe();os.set_blocking(browser_w,False)
                 env={'HOME':tmp,'TMPDIR':tmp,'PATH':'/usr/bin:/bin','LANG':'en_US.UTF-8'}
                 process=subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=browser_w,stderr=subprocess.PIPE,env=env,bufsize=0)
@@ -216,7 +226,7 @@ time.sleep(30)
                     # disconnect must release the writer and start group cleanup.
                     self.assertEqual(process.wait(timeout=5),0)
                     self.assertNotIn(b'cleanup',process.stderr.read().lower())
-                    self.assertFalse(list(root.glob('contextbridge-sdk-supervisor-*')))
+                    self.assertFalse(list((root / '.ContextBridge').glob('contextbridge-sdk-supervisor-*')))
                     with self.assertRaises(ProcessLookupError):os.killpg(group,0)
                 finally:
                     if process.poll() is None:

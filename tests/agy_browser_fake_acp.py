@@ -15,7 +15,8 @@ def send(value):
 
 
 init=read(); assert init['method']=='initialize'
-send({'jsonrpc':'2.0','id':init['id'],'result':{'protocolVersion':1,'agentInfo':{'version':'1.5.12'}}})
+version = sys.argv[1] if len(sys.argv) > 1 else '1.5.12'
+send({'jsonrpc':'2.0','id':init['id'],'result':{'protocolVersion':1,'agentInfo':{'version':version}}})
 new=read(); assert new['method']=='session/new' and new['params']['mcpServers']==[]
 send({'jsonrpc':'2.0','id':new['id'],'result':{'sessionId':'fixture-session'}})
 turn=0

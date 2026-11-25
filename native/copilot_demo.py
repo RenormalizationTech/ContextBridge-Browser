@@ -1,4 +1,4 @@
-"""Opt-in Copilot connection. No credential acquisition occurs before consent."""
+"""Historical Copilot SDK adapter used by the SDK fixtures."""
 import os
 from pathlib import Path
 import queue
@@ -107,7 +107,6 @@ def _run(first, read, send, sdk, node, gh, disconnected):
         if consent is not None:
             send(type='error', message='Copilot consent is required.')
         return
-    send(type='consent', provider='copilot', granted=True)
     incoming = queue.Queue(maxsize=128)
     def pump():
         try:
@@ -131,6 +130,7 @@ def _run(first, read, send, sdk, node, gh, disconnected):
         if disconnected.is_set(): return
         session = create_session(sdk, node, fd, send)
         fd = None
+        send(type='consent', provider='copilot', granted=True)
         worker = threading.Thread(target=session.run, daemon=True)
         worker.start()
         worker_started = True
@@ -147,9 +147,9 @@ def _run(first, read, send, sdk, node, gh, disconnected):
         elif session.cleanup_ok is False:
             print('Copilot cleanup incomplete; inspect retained state: '+str(session.supervisor.base), file=sys.stderr)
     except CredentialUnavailable:
-        if not disconnected.is_set(): send(type='error', message='Copilot sign-in is unavailable. Check your gh login.')
+        if not disconnected.is_set(): send(type='error', message='Copilot sign-in is unavailable. Check your gh login.', diagnostic='sign_in_unavailable')
     except CredentialDeadline:
-        if not disconnected.is_set(): send(type='error', message='Copilot sign-in timed out. Check your gh login and try again.')
+        if not disconnected.is_set(): send(type='error', message='Copilot sign-in timed out. Check your gh login and try again.', diagnostic='sign_in_timeout')
     except (OSError, ValueError, RuntimeError, SessionError, subprocess.TimeoutExpired):
         if not disconnected.is_set(): send(type='error', message='The Copilot helper could not start.')
     finally:
