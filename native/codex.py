@@ -2,6 +2,7 @@
 
 import json
 import queue
+import re
 import time
 
 from common import SessionError, question_input
@@ -12,6 +13,29 @@ INSTRUCTIONS = (
     "Follow only the user's question. Do not access tools, local files, other tabs, or URLs. "
     "If the supplied text is insufficient, say what is missing."
 )
+
+
+class CodexLoginError(SessionError):
+    def __init__(self):
+        super().__init__("Codex login failed. Run codex login in a terminal to sign in with ChatGPT, then retry.")
+
+
+def login_failed(error):
+    if not isinstance(error, dict):
+        return False
+    info = error.get("codexErrorInfo")
+    if info == "unauthorized" or error.get("code") == 401:
+        return True
+    if isinstance(info, dict) and any(
+        isinstance(detail, dict) and detail.get("httpStatusCode") == 401 for detail in info.values()
+    ):
+        return True
+    message = error.get("message")
+    return isinstance(message, str) and bool(re.search(
+        r"\b(?:unauthorized|unauthenticated|not logged in|authentication (?:failed|required)|"
+        r"invalid_grant|token_expired|refresh_token_(?:expired|reused|invalidated)|"
+        r"(?:access |refresh )?token (?:has |is )?(?:expired|invalid)|"
+        r"(?:log|sign) in again|401 unauthorized)\b", message, re.I))
 
 
 def read_rpc(stream):
@@ -55,6 +79,7 @@ class Session:
         self.catalog_complete = False
         self.deadline = None
         self.cancelled = False
+        self.turn_login_failed = False
 
     def send(self, message):
         self.process.stdin.write(json.dumps(message) + "\n")
@@ -78,7 +103,7 @@ class Session:
 
     def account_ready(self, result, ready):
         if (result.get("account") or {}).get("type") != "chatgpt":
-            raise SessionError("A file-backed Codex ChatGPT login is required.")
+            raise CodexLoginError()
         ready()
 
     def list_models(self, cursor=None):
@@ -166,6 +191,7 @@ class Session:
         self.prompt = self.turn = self.deadline = None
         self.settings = {}
         self.cancelled = False
+        self.turn_login_failed = False
         self.send_browser(type="done", status=status, message=message)
 
     def browser_message(self, message):
@@ -210,6 +236,8 @@ class Session:
                     # The turn can complete before the cancellation reaches Codex.
                     # Wait for completion, with the existing cancellation deadline.
                     return
+                if not self.cancelled and login_failed(message["error"]):
+                    raise CodexLoginError()
                 if request == "turn/start":
                     self.finish("interrupted" if self.cancelled else "failed",
                                 None if self.cancelled else "Codex rejected the request. Try the default model and effort.")
@@ -225,8 +253,14 @@ class Session:
         elif method == "item/agentMessage/delta" and params.get("turnId") == self.turn:
             if not self.cancelled:
                 self.send_browser(type="delta", text=params["delta"])
+        elif method == "error" and params.get("turnId") == self.turn and not params.get("willRetry"):
+            self.turn_login_failed = login_failed(params.get("error"))
         elif method == "turn/completed" and params["turn"]["id"] == self.turn:
             status = params["turn"]["status"]
+            if status == "failed" and not self.cancelled and (
+                login_failed(params["turn"].get("error")) or self.turn_login_failed
+            ):
+                raise CodexLoginError()
             failure = "Codex could not complete the turn. Check the CLI login and connection."
             self.finish("interrupted" if self.cancelled else status,
                         failure if status == "failed" and not self.cancelled else None)

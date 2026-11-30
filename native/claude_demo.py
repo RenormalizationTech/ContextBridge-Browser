@@ -19,7 +19,7 @@ from common import SessionError, chat_preferences, question_input
 from copilot_output import BrowserOutput
 from runtime import chat_environment, chat_root
 sys.path.insert(0,str(Path(__file__).resolve().parent/'experimental'))
-from claude_stream import Stream, StreamError
+from claude_stream import Stream, StreamError, login_failure_result, login_failure_text
 
 
 def user_frame(message):
@@ -169,7 +169,10 @@ def temporary_prefix_detail(data, *, scratch, temp_base, uid):
 
 
 def failure_category(error,phase,stderr,*,home=None,scratch=None,executable=None):
-    if isinstance(error,StreamError):return error.category
+    if isinstance(error,StreamError):
+        if error.category in ('api_http_401', 'api_authentication_failed') or getattr(error, 'retry_reason', None) == 'authentication_failed':
+            return 'login_failed'
+        return error.category
     if isinstance(error,SessionError):
         fixed={'Claude executable unavailable.':'executable_unavailable',
                'Claude Code response timed out.':'turn_timeout',
@@ -179,7 +182,10 @@ def failure_category(error,phase,stderr,*,home=None,scratch=None,executable=None
                'Claude Code is busy or received an invalid request.':'invalid_request',
                'Invalid browser request.':'invalid_request'}
         category=fixed.get(str(error),'session_error')
-        if category=='stream_closed' and stderr:return stderr_hint(stderr,home=home,scratch=scratch,executable=executable)
+        if category=='stream_closed' and stderr:
+            if any(login_failure_text(line) for line in bytes(stderr[:16384]).decode('utf-8', 'replace').splitlines()):
+                return 'login_failed'
+            return stderr_hint(stderr,home=home,scratch=scratch,executable=executable)
         return category
     return 'launch_failure' if phase=='launch' else 'transport_failure'
 
@@ -258,9 +264,15 @@ def model_catalog(executable):
             while b'\n' in buffer:
                 line, _, buffer = buffer.partition(b'\n')
                 frame = json.loads(line)
+                if login_failure_result(frame):
+                    raise StreamError('Authentication failed.')
                 response = frame.get('response', {})
                 if frame.get('type') != 'control_response' or response.get('request_id') != 'models':
                     continue
+                if response.get('subtype') == 'error':
+                    if login_failure_text(response.get('error')):
+                        raise StreamError('Authentication failed.')
+                    raise SessionError('Claude model catalog unavailable.')
                 models = response.get('response', {}).get('models', [])
                 return [{'id': m['value'], 'label': m.get('displayName') or m['value'],
                          'efforts': m.get('supportedEffortLevels') or []}
@@ -274,6 +286,8 @@ def _run(first, read, send, executable, disconnected):
     if first == {'type':'models','provider':'claude'} and valid_configuration(executable):
         try:
             send(type='models', defaultModel='default', models=model_catalog(executable))
+        except StreamError as error:
+            send(type='error', diagnostic=error.category, message='Claude model catalog unavailable.')
         except (OSError, ValueError, SessionError):
             send(type='error', message='Claude model catalog unavailable.')
         return

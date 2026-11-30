@@ -9,6 +9,13 @@ from runtime import chat_environment
 class CopilotClient(BufferedClient):
     read_tool_kinds = ()
 
+    def _login_failed(self, error):
+        message = error.get('message')
+        return super()._login_failed(error) or (
+            isinstance(message, str) and message.strip().lower().partition('.')[0]
+            == 'no authentication information found'
+        )
+
 
 def launch(executable, scratch, *, stderr=subprocess.DEVNULL):
     executable = Path(executable).resolve(strict=True)

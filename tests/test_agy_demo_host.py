@@ -38,6 +38,32 @@ class AgyHostTests(unittest.TestCase):
     def ask(self,q):
         self.send({'type':'ask','question':q,'page':{'source':'page','text':'synthetic','title':'fixture','origin':'https://example.invalid'},
                    'attachment':{'name':'fixture.txt','text':'synthetic'}})
+    def test_session_start_auth_required(self):
+        (Path(self.tmp.name) / 'fixture-auth-required').touch()
+        self.send({'type':'models','provider':self.provider})
+        event = self.receive()
+        self.assertEqual((event['type'], event['diagnostic']), ('error', 'login_failed'))
+        self.assertNotIn('synthetic-private', repr(event))
+
+    def test_prompt_auth_failure(self):
+        self.select()
+        self.ask('auth fixture')
+        event = self.receive()
+        self.assertEqual((event['type'], event['diagnostic']), ('error', 'login_failed'))
+        self.assertNotIn('synthetic-private', repr(event))
+
+    def test_expired_token(self):
+        self.select()
+        self.ask('expired fixture')
+        self.assertEqual(self.receive()['diagnostic'], 'login_failed')
+
+    def test_ambiguous_prompt_failure(self):
+        self.select()
+        self.ask('ambiguous fixture')
+        event = self.receive()
+        self.assertEqual(event['type'], 'error')
+        self.assertNotIn('diagnostic', event)
+
     def test_stream_followup_deny_tool_requests_and_cancel(self):
         self.select();self.ask('first');self.assertEqual(self.receive()['text'],'synthetic first');self.assertEqual(self.receive()['status'],'completed')
         self.ask('second');self.assertEqual(self.receive()['text'],'synthetic follow-up');self.assertEqual(self.receive()['status'],'completed')

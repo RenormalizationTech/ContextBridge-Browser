@@ -1,6 +1,48 @@
+import { colabMessage, colabOperation, isColabNotebook, isColabSite } from "./colab.js";
 import { readProjectAttachment, TEXT_EXTENSIONS, fitsNativeMessage, requireAttachmentSupport } from "./attachment.js";
 import { loadModels, resetModels, pendingModels, refreshModelEfforts, setSettingsBusy, turnSettings } from "./models.js";
+import { providerError } from "./provider-errors.js";
+import { fieldOperation, editRequest, parseEdit } from "./field.js";
+import { formOperation } from "./form-capture.js";
+import { buildFormRequest, formMatchPrompt, parseFormMatches } from "./form-plan.js";
+import { isOverleafProject, overleafCaptureMessage, overleafEditorOperation, sameOverleafSnapshot } from "./overleaf.js";
 import { installPreview, previewChannel } from "./page-preview.js";
+
+const fieldCapture = document.querySelector("#field-capture");
+const fieldClear = document.querySelector("#field-clear");
+const editMode = document.querySelector("#edit-mode");
+const editConsent = document.querySelector("#edit-consent");
+const editConsentText = document.querySelector("#edit-consent-text");
+const editEnable = document.querySelector("#edit-enable");
+const editReview = document.querySelector("#edit-review");
+const editTarget = document.querySelector("#edit-target");
+const editOriginal = document.querySelector("#edit-original");
+const editReplacement = document.querySelector("#edit-replacement");
+const editDiscard = document.querySelector("#edit-discard");
+const editApply = document.querySelector("#edit-apply");
+const siteContext = document.querySelector("#site-context");
+const siteAction = document.querySelector("#site-action");
+const siteReview = document.querySelector("#site-review");
+const siteReviewLabel = document.querySelector("#site-review-label");
+const siteSourceLabel = document.querySelector("#site-source-label");
+const siteSource = document.querySelector("#site-source");
+const siteDiscard = document.querySelector("#site-discard");
+const siteApprove = document.querySelector("#site-approve");
+const siteResult = document.querySelector("#site-result");
+const siteResultLabel = document.querySelector("#site-result-label");
+const siteResultText = document.querySelector("#site-result-text");
+const siteStop = document.querySelector("#site-stop");
+const questionLabel = document.querySelector("#question-label");
+const formCapture = document.querySelector("#form-capture");
+const formWorkflow = document.querySelector("#form-workflow");
+const formFacts = document.querySelector("#form-facts");
+const formPreview = document.querySelector("#form-preview");
+const formMatch = document.querySelector("#form-match");
+const formReview = document.querySelector("#form-review");
+const formDestination = document.querySelector("#form-destination");
+const formRows = document.querySelector("#form-rows");
+const formDiscard = document.querySelector("#form-discard");
+const formApply = document.querySelector("#form-apply");
 
 const host = "com.contextbridge.browser";
 const form = document.querySelector("#composer");
@@ -32,6 +74,7 @@ const providerProtocols = {
 };
 const attachmentProtocol = "utf8-text-v1";
 let modelsReady;
+const excludedPageFields = 'input,textarea,select,[contenteditable]:not([contenteditable="false"]),[data-private],[data-sensitive]';
 const tabHint = "Click the ContextBridge toolbar icon on the tab you want to use.";
 
 let port;
@@ -47,6 +90,667 @@ let attachment;
 let attachmentLabel;
 let attachmentVersion = 0;
 let project;
+let fieldOnly = false;
+let field;
+let editEnabled;
+let consentRequest;
+let editTurn;
+let proposal;
+let formPrepared;
+let formProposal;
+let applying = false;
+let siteApproval;
+let siteObservation;
+
+const siteProfiles = {
+  colab: {
+    contextAction: "output", captureLabel: "Capture cell output", title: "Colab cell output",
+    review: "Review cell run", approve: "Run once", source: "Full cell source",
+    describe: target => `Run this exact cell on ${target.page.origin}? Colab will execute it in the notebook runtime.`,
+    waiting: "Waiting for Colab to start this cell…", running: "Colab is running this cell…",
+    settling: "The cell finished. Waiting for its output…",
+    results: {error: "The cell finished with error output.", empty: "The cell finished without text output.", text: "The cell finished."},
+    timeout: "Timed out watching the cell. Colab did not expose a confirmed completion. Check the notebook.",
+    stopped: "Stopped watching. Check Colab to see whether the cell is still running.",
+    stale: "colab_stale", message: colabMessage,
+  },
+  overleaf: {
+    contextAction: "diagnostics", captureLabel: "Capture diagnostics", title: "Overleaf compiler diagnostics",
+    review: "Review recompile", approve: "Recompile once", source: "Full active file",
+    describe: target => `Recompile the Overleaf project on ${target.page.origin}? The active file is ${target.label}. Overleaf compiles the project using its current settings.`,
+    waiting: "Waiting for Overleaf to start compiling…", running: "Overleaf is compiling the project…",
+    results: {error: "The compile reported new errors.", diagnostics: "The compile finished with new diagnostics.",
+      pdf_unverified: "Overleaf produced a PDF. Compile status is unverified."},
+    settling: "Overleaf finished. Waiting for compiler diagnostics…",
+    timeout: "Timed out watching the compile. Check Overleaf for its current state.",
+    stopped: "Stopped watching. Check Overleaf to see whether the compile is still running.",
+    stale: "stale", message: overleafCaptureMessage,
+  },
+};
+
+function siteProfile(target) {
+  return target?.colab ? siteProfiles.colab : target?.overleaf ? siteProfiles.overleaf : undefined;
+}
+
+function renderFieldControls() {
+  fieldCapture.disabled = fieldClear.disabled = editMode.disabled = editEnable.disabled = busy;
+  reset.disabled = applying;
+  const site = siteProfile(field);
+  siteContext.hidden = !site || Boolean(editEnabled);
+  siteAction.hidden = !(field?.colabEdit || field?.overleafEdit);
+  if (site) {
+    siteContext.textContent = site.captureLabel;
+    siteAction.textContent = site.review;
+  }
+  siteContext.disabled = siteAction.disabled = busy || Boolean(siteApproval) || Boolean(proposal);
+  siteStop.hidden = !siteObservation;
+  siteReview.hidden = !siteApproval;
+  editMode.ariaPressed = String(Boolean(editEnabled));
+  editMode.textContent = editEnabled ? "Return to Ask" : "Field editing";
+  editConsent.hidden = !consentRequest;
+  fieldClear.hidden = !fieldOnly || Boolean(editEnabled);
+  const batch = Boolean(field?.formCapture);
+  send.disabled = busy || batch || (fieldOnly && !field) || Boolean(proposal) || Boolean(siteApproval);
+  formCapture.hidden = !editEnabled;
+  formCapture.disabled = busy;
+  formWorkflow.hidden = !batch;
+  formFacts.disabled = formPreview.disabled = busy || Boolean(formProposal);
+  formMatch.hidden = !formPrepared || Boolean(formProposal);
+  formMatch.disabled = busy;
+  formReview.hidden = !formProposal;
+  formApply.disabled = formDiscard.disabled = busy;
+  for (const {include, answer} of formProposal?.rows ?? []) include.disabled = answer.disabled = busy;
+  questionLabel.hidden = question.hidden = send.hidden = batch;
+  question.required = !batch;
+  document.querySelector("#shortcuts").hidden = batch;
+  projectFile.disabled = busy || fieldOnly;
+  questionLabel.textContent = editEnabled ? "Describe the field edit" : fieldOnly ? "Ask about this field" : "Ask about this page";
+  send.textContent = editEnabled ? "Propose edit" : "Send";
+  send.title = editEnabled ? "Send the previewed field text and request a replacement" :
+    fieldOnly ? "Send the previewed field text with your question" :
+    `Share your question, page context, and any selected file with ${providerLabel(provider.value)}`;
+}
+
+async function fieldScript(action, target, replacement) {
+  const [result] = await chrome.scripting.executeScript({
+    target: { tabId: target.tabId, ...(target.documentId ? { documentIds: [target.documentId] } : {}) },
+    func: fieldOperation,
+    args: [action, target.token, target.url, replacement ?? null],
+  });
+  return result;
+}
+
+async function formScript(action, target, approvals = null) {
+  const [result] = await chrome.scripting.executeScript({
+    target: {tabId: target.tabId, ...(target.documentId ? {documentIds: [target.documentId]} : {})},
+    func: formOperation,
+    args: [action, target.token, target.url, approvals],
+  });
+  return result;
+}
+
+async function overleafScript(target, action = "read", replacement) {
+  if (!isOverleafProject(target.url) ||
+      (!["read", "diagnostics"].includes(action) && !target.overleafEdit) ||
+      (!["read", "capture"].includes(action) && !target.documentId)) {
+    throw new Error("This Overleaf editor is unavailable.");
+  }
+  const [result] = await chrome.scripting.executeScript({
+    target: { tabId: target.tabId, ...(target.documentId ? { documentIds: [target.documentId] } : {}) },
+    world: "MAIN",
+    func: overleafEditorOperation,
+    args: action === "read" ? [target.url] : [target.url, action, target.token, replacement ?? null],
+  });
+  return result;
+}
+
+async function colabScript(target, action, replacement) {
+  if (!isColabNotebook(target.url) ||
+      (!["capture", "captureEdit"].includes(action) && !target.documentId) ||
+      (["captureEdit", "apply", "prepareRun", "run", "runStatus"].includes(action) && !target.colabEdit)) {
+    throw new Error(colabMessage("colab_scope"));
+  }
+  try {
+    const [result] = await chrome.scripting.executeScript({
+      target: { tabId: target.tabId, ...(target.documentId ? { documentIds: [target.documentId] } : {}) },
+      world: "MAIN",
+      func: colabOperation,
+      args: action === "apply" ? [target.url, action, target.token, replacement] : [target.url, action, target.token],
+    });
+    return result;
+  } catch {
+    throw new Error(colabMessage("colab_access"));
+  }
+}
+
+function releaseField(target) {
+  if (target.formCapture) return formScript("release", target);
+  if (target.colab) return colabScript(target, "release");
+  if (target.overleafEdit) return overleafScript(target, "release");
+  if (!target.overleaf) return fieldScript("release", target);
+  return Promise.resolve();
+}
+
+function clearProposal() {
+  proposal = undefined;
+  formProposal = undefined;
+  formReview.hidden = true;
+  formDestination.textContent = "";
+  formRows.replaceChildren();
+  editReview.hidden = true;
+  editTarget.textContent = editOriginal.textContent = editReplacement.textContent = "";
+}
+
+function clearSiteAction() {
+  siteApproval = siteObservation = undefined;
+  siteReviewLabel.textContent = siteSource.textContent = "";
+  siteReview.hidden = siteResult.hidden = true;
+  siteResultLabel.textContent = siteResultText.textContent = "";
+}
+
+function clearField() {
+  clearSiteAction();
+  const previous = field;
+  field = undefined;
+  formPrepared = undefined;
+  formFacts.value = "";
+  if (previous) void releaseField(previous).catch(() => {});
+  clearProposal();
+  if (fieldOnly) showContext("Field context", "Capture a supported field to continue.");
+}
+
+async function verifyField(target) {
+  const current = await activeTab();
+  if (target !== field || current?.id !== target.tabId || current.url !== target.url) {
+    throw new Error("The field or page changed. Capture it again.");
+  }
+  let valid = false;
+  try {
+    if (target.formCapture) {
+      const {documentId, result} = await formScript("verify", target);
+      const tab = await activeTab();
+      valid = documentId === target.documentId && result?.ok &&
+        tab?.id === target.tabId && tab.url === target.url;
+    } else if (target.colab) {
+      const { documentId, result } = await colabScript(target, "verify");
+      const tab = await activeTab();
+      valid = documentId === target.documentId && tab?.id === target.tabId && tab.url === target.url &&
+        result && !result.issue && result.version === target.colabSnapshot.version &&
+        result.anchor === target.colabSnapshot.anchor && result.head === target.colabSnapshot.head &&
+        result.text === target.colabSnapshot.text;
+    } else if (target.overleaf) {
+      const { documentId, result } = await overleafScript(target, target.overleafEdit ? "verify" : "read");
+      valid = documentId === target.documentId &&
+        (target.overleafEdit ? result?.ok === true : sameOverleafSnapshot(target.overleaf, result));
+      const tab = await activeTab();
+      valid &&= tab?.id === target.tabId && tab.url === target.url;
+    } else {
+      const { result } = await fieldScript("verify", target);
+      valid = result?.ok;
+    }
+    if (valid && target.siteContext) {
+      const result = await boundSiteResult(target, siteProfile(target).contextAction);
+      valid = result.state === target.siteContext.state && result.text === target.siteContext.text;
+    }
+  } catch {}
+  if (!valid || target !== field) throw new Error("The field or page changed. Capture it again.");
+}
+
+async function boundSiteResult(target, action) {
+  const site = siteProfile(target);
+  const tab = await activeTab();
+  if (target !== field || tab?.id !== target.tabId || tab.url !== target.url) {
+    throw new Error(site.message(site.stale));
+  }
+  let injection;
+  try {
+    injection = target.colab ? await colabScript(target, action) : await overleafScript(target, action);
+  } catch {
+    throw new Error(site.message(site.stale));
+  }
+  if (target !== field || injection?.documentId !== target.documentId || !injection.result) {
+    throw new Error(site.message(site.stale));
+  }
+  const { result } = injection;
+  if (action === "diagnostics" && !result.issue) {
+    if (!sameOverleafSnapshot(target.overleaf, result) || !result.diagnostics) {
+      throw new Error(site.message(site.stale));
+    }
+    return result.diagnostics;
+  }
+  return result;
+}
+
+siteContext.addEventListener("click", async () => {
+  const target = field;
+  const site = siteProfile(target);
+  if (busy || !site || editEnabled) return;
+  const attempt = generation;
+  renderBusy(true, false);
+  try {
+    const result = await boundSiteResult(target, site.contextAction);
+    if (attempt !== generation) return;
+    if (result.issue) throw new Error(site.message(result.issue));
+    target.siteContext = result;
+    target.page = { ...target.page, title: site.title, text: result.text };
+    showContext(site.title, result.text);
+    if (result.state === "empty") status.textContent = "No text was available in the selected context.";
+    else status.textContent = "Review the captured text before sending.";
+    if (!result.text) contextText.dataset.emptyField = "";
+  } catch (error) {
+    if (attempt === generation) {
+      clearField();
+      showContext(site.title, error.message);
+    }
+  } finally {
+    if (attempt === generation) renderBusy(false);
+  }
+});
+
+siteAction.addEventListener("click", async () => {
+  const target = field;
+  const consent = editEnabled;
+  if (busy || !(target?.colabEdit || target?.overleafEdit) || !consent || proposal || siteApproval) return;
+  const site = siteProfile(target);
+  const attempt = generation;
+  renderBusy(true, false);
+  try {
+    const prepared = await boundSiteResult(target, "prepareRun");
+    if (attempt !== generation) return;
+    if (prepared.issue) throw new Error(site.message(prepared.issue));
+    siteApproval = { target, consent };
+    siteReviewLabel.textContent = site.describe(target);
+    siteSourceLabel.textContent = site.source;
+    siteApprove.textContent = site.approve;
+    siteSource.textContent = prepared.text;
+  } catch (error) {
+    if (attempt === generation) status.textContent = error.message;
+  } finally {
+    if (attempt === generation) renderBusy(false);
+  }
+});
+
+siteDiscard.addEventListener("click", () => {
+  if (!siteApproval || busy) return;
+  clearField();
+  renderFieldControls();
+  status.textContent = "Action approval discarded.";
+});
+
+siteStop.addEventListener("click", () => {
+  if (!siteObservation) return;
+  const { site } = siteObservation;
+  clearField();
+  renderBusy(false);
+  status.textContent = site.stopped;
+});
+
+siteApprove.addEventListener("click", async () => {
+  const approved = siteApproval;
+  if (!approved || busy || approved.consent !== editEnabled ||
+      approved.consent.project !== project || approved.consent.provider !== provider.value) return;
+  const { target } = approved;
+  const attempt = generation;
+  siteApproval = undefined;
+  siteSource.textContent = "";
+  const site = siteProfile(target);
+  const observation = siteObservation = { site };
+  renderBusy(true, false);
+  siteResult.hidden = false;
+  siteResultLabel.textContent = site.waiting;
+  const deadline = Date.now() + 60000;
+  let label;
+  let text = "";
+  try {
+    let result = await boundSiteResult(target, "run");
+    while (siteObservation === observation && !result.completed && !result.issue) {
+      if (Date.now() >= deadline) break;
+      if (result.state === "running") siteResultLabel.textContent = site.running;
+      if (result.state === "settling" && site.settling) siteResultLabel.textContent = site.settling;
+      await new Promise(resolve => setTimeout(resolve, 250));
+      if (siteObservation !== observation) return;
+      result = await boundSiteResult(target, "runStatus");
+    }
+    const count = result.errorCount;
+    const overleaf = site === siteProfiles.overleaf;
+    const countedError = overleaf && Number.isSafeInteger(count) && count > 0 &&
+      (result.state === "error" || result.state === "settling");
+    if (result.issue) label = (result.completed && result.issue.startsWith("colab_output_") ? "The cell finished. " : "") +
+      site.message(result.issue);
+    else if (countedError) {
+      label = `Overleaf reported ${count} compile ${count === 1 ? "error" : "errors"}.`;
+      text = result.text ?? "";
+    } else if (!result.completed) {
+      if (overleaf && result.pdfProduced) label = site.results.pdf_unverified;
+      else label = result.pendingIssue ? ("The cell finished. " + site.message(result.pendingIssue)) : site.timeout;
+    } else {
+      label = site.results[result.state];
+      text = result.text;
+    }
+  } catch (error) {
+    label = error.message;
+  } finally {
+    if (attempt === generation && siteObservation === observation) {
+      clearField();
+      renderBusy(false);
+      siteResult.hidden = false;
+      siteResultLabel.textContent = label;
+      siteResultText.textContent = text;
+    }
+  }
+});
+
+fieldCapture.addEventListener("click", async () => {
+  if (busy) return;
+  fieldOnly = true;
+  if (editEnabled) newChat();
+  else resetTurnContext();
+  status.textContent = "";
+  const attempt = generation;
+  renderBusy(true, false);
+  let captured;
+  try {
+    const tab = await activeTab();
+    const origin = originOf(tab?.url);
+    if (tab?.id == null || !/^https?:/.test(tab.url ?? "")) throw new Error(tabHint);
+    if (editEnabled && (tab.id !== editEnabled.tabId || origin !== editEnabled.origin)) {
+      throw new Error("The site changed. Reopen field editing and grant consent again.");
+    }
+    const colab = isColabSite(tab.url);
+    if (colab && !isColabNotebook(tab.url)) throw new Error(colabMessage("colab_scope"));
+    const colabEdit = colab && Boolean(editEnabled);
+    const overleaf = isOverleafProject(tab.url);
+    const overleafEdit = overleaf && Boolean(editEnabled);
+    const target = { tabId: tab.id, url: tab.url, token: crypto.randomUUID(), overleafEdit, colab, colabEdit };
+    const injection = overleaf ? await overleafScript(target, overleafEdit ? "capture" : "read").catch(() => {
+      throw new Error(`Could not access this Overleaf project. ${tabHint}`);
+    }) : colab ? await colabScript(target, colabEdit ? "captureEdit" : "capture") : await fieldScript("capture", target);
+    const { documentId, result } = injection ?? {};
+    if (documentId && (!overleaf || overleafEdit)) captured = { ...target, documentId };
+    if (attempt !== generation) return;
+    if (colab && (!documentId || !result || result.issue)) throw new Error(colabMessage(result?.issue));
+    if (!documentId || !result) throw new Error(tabHint);
+    if (overleaf && result.issue) throw new Error(overleafCaptureMessage(result.issue));
+    if (!overleaf && result.error) throw new Error(result.error);
+    const current = await activeTab();
+    if (attempt !== generation) return;
+    if (current?.id !== target.tabId || current.url !== target.url) throw new Error(tabHint);
+    const title = colab ? (result.anchor !== result.head ? "Colab code selection" : "Colab code cell") :
+      overleaf ? (result.anchor !== result.head ? "Overleaf TeX selection" : "Overleaf TeX file") :
+      result.kind + (result.selected ? " selection" : "");
+    const label = colab ? "" : overleaf ? result.name : result.label;
+    const page = { source: "field", title, origin, text: result.text };
+    field = colab ? { ...captured, colabSnapshot: result, text: result.text, multiline: true, page } :
+      overleaf ? { ...target, documentId, overleaf: result, label, text: result.text, multiline: true, page } :
+      { ...captured, ...result, page };
+    showContext(label ? `${label} · ${title}` : title, result.text);
+    if (!result.text) contextText.dataset.emptyField = "";
+  } catch (error) {
+    if (attempt === generation) showContext("Field context", error.message);
+  } finally {
+    if (captured && field?.token !== captured.token) void releaseField(captured).catch(() => {});
+    if (attempt === generation) renderBusy(false);
+  }
+});
+
+fieldClear.addEventListener("click", () => {
+  if (busy || editEnabled) return;
+  fieldOnly = false;
+  resetTurnContext();
+  status.textContent = "";
+  renderFieldControls();
+  void refreshPreview();
+});
+
+function formConsent(tab) {
+  return editEnabled && editEnabled.project === project && editEnabled.provider === provider.value &&
+    tab?.id === editEnabled.tabId && originOf(tab.url) === editEnabled.origin;
+}
+
+formCapture.addEventListener("click", async () => {
+  if (busy || !editEnabled) return;
+  newChat();
+  const attempt = generation;
+  renderBusy(true, false);
+  let target;
+  try {
+    const tab = await activeTab();
+    if (attempt !== generation) return;
+    if (!formConsent(tab)) throw new Error("The site changed. Reopen field editing to grant consent.");
+    if (!/^https?:/.test(tab.url ?? "") || isColabSite(tab.url) || isOverleafProject(tab.url)) {
+      throw new Error("Form capture is unavailable on this page.");
+    }
+    const pending = {tabId: tab.id, url: tab.url, token: crypto.randomUUID()};
+    const {documentId, result} = await formScript("capture", pending).catch(() => {
+      throw new Error(tabHint);
+    }) ?? {};
+    if (documentId && result?.fields) target = {...pending, documentId, formCapture: result.fields};
+    if (attempt !== generation) return;
+    if (!target) throw new Error(result?.error || tabHint);
+    const current = await activeTab();
+    if (attempt !== generation) return;
+    if (!formConsent(current) || current.url !== target.url) throw new Error("The page changed. Capture the form again.");
+    field = {...target, page: {source: "field", title: "Form questions and supplied facts", origin: originOf(current.url)}};
+    showContext("Form on " + field.page.origin, field.formCapture.map(item => item.question).join("\n"));
+    status.textContent = "Only supported questions are listed. Enter the facts you want to share, then preview the request.";
+  } catch (error) {
+    if (attempt === generation) showContext("Form context", error.message);
+  } finally {
+    if (target && field?.token !== target.token) void releaseField(target).catch(() => {});
+    if (attempt === generation) renderBusy(false);
+  }
+});
+
+function clearFormPreview() {
+  formPrepared = undefined;
+  showContext("Form on " + field.page.origin, field.formCapture.map(item => item.question).join("\n"));
+}
+
+formFacts.addEventListener("input", () => {
+  if (!field?.formCapture || busy || formProposal) return;
+  clearFormPreview();
+  status.textContent = "Preview the questions and facts before sending.";
+  renderFieldControls();
+});
+
+formPreview.addEventListener("click", () => {
+  if (!field?.formCapture || busy || formProposal) return;
+  clearFormPreview();
+  try {
+    formPrepared = buildFormRequest(field.formCapture, formFacts.value);
+    formPrepared.draft = formFacts.value;
+    showContext("Exact request context for " + providerLabel(provider.value), formPrepared.text);
+    status.textContent = "Review the questions and facts, then send them for matching.";
+  } catch (error) {
+    status.textContent = error.message;
+  }
+  renderFieldControls();
+});
+
+function renderFormReview(target, matches) {
+  formDestination.textContent = "Apply selected answers to the captured form on " + target.page.origin + ".";
+  const rows = matches.map(({field: item, value, fact, missing}) => {
+    const row = document.createElement("fieldset");
+    row.className = "form-answer";
+    const legend = document.createElement("legend");
+    legend.textContent = item.question + (item.required ? " (required)" : "");
+    const include = document.createElement("input");
+    include.type = "checkbox";
+    include.checked = !missing;
+    const includeLabel = document.createElement("label");
+    includeLabel.append(include, " Apply this answer");
+    const answer = document.createElement(item.options ? "select" : item.kind === "textarea" ? "textarea" : "input");
+    answer.setAttribute("aria-label", item.question);
+    if (item.options) {
+      for (const option of [{id: "", label: "Choose an answer"}, ...item.options]) {
+        const choice = document.createElement("option");
+        choice.value = option.id;
+        choice.textContent = option.label;
+        answer.append(choice);
+      }
+    } else if (item.kind !== "textarea") answer.type = item.kind;
+    answer.value = value;
+    const source = document.createElement("p");
+    source.className = "note form-answer-detail";
+    const attribution = fact ? `${fact.label}: ${JSON.stringify(fact.value)}` : "";
+    source.textContent = missing ? "Missing a matching supplied fact." +
+      (attribution ? " No displayed choice uniquely matches " + attribution + "." : "") :
+      "Supplied fact — " + attribution;
+    if (answer.value !== value) {
+      // Some panel controls sanitize proposed text. Keep it visible in the
+      // source, but require a deliberate correction before approving it.
+      include.checked = false;
+      source.textContent += " Enter a value compatible with this field.";
+    }
+    const issue = document.createElement("p");
+    issue.className = "note form-answer-issue";
+    issue.setAttribute("role", "status");
+    const omitted = () => {
+      issue.textContent = !include.checked && item.needsValue ? "This required question will remain unanswered or invalid." : "";
+    };
+    include.addEventListener("change", omitted);
+    answer.addEventListener("input", () => {
+      source.textContent = "Source — edited in the panel.";
+      omitted();
+    });
+    omitted();
+    row.append(legend, includeLabel, answer, source, issue);
+    formRows.append(row);
+    return {item, include, answer, issue, omitted};
+  });
+  formProposal = {target, rows};
+}
+
+formDiscard.addEventListener("click", () => {
+  if (formProposal && !busy) newChat("Answers discarded. Capture the form to start again.");
+});
+
+formApply.addEventListener("click", async () => {
+  const accepted = formProposal;
+  if (!accepted || busy) return;
+  const {target, rows} = accepted;
+  const selected = rows.filter(row => row.include.checked);
+  if (!selected.length) {
+    status.textContent = "Select at least one answer to apply.";
+    return;
+  }
+  for (const row of rows) row.omitted();
+  const approvals = selected.map(({item, answer}) => [item.id, answer.value]);
+  const attempt = generation;
+  applying = true;
+  renderBusy(true, false);
+  let retry = false;
+  try {
+    const tab = await activeTab();
+    if (attempt !== generation || target !== field || !formConsent(tab) ||
+        tab.id !== target.tabId || tab.url !== target.url) throw new Error();
+    const response = await formScript("apply", target, approvals);
+    if (attempt !== generation) return;
+    const result = response?.result;
+    if (response?.documentId !== target.documentId || !result) throw new Error();
+    if (!result.applied && !result.stale) {
+      const row = rows.find(({item}) => item.id === result.id);
+      if (row) row.issue.textContent = result.error;
+      status.textContent = result.error;
+      retry = true;
+    } else {
+      const names = (result.applied ?? []).map(id => rows.find(({item}) => item.id === id)?.item.question);
+      const stoppedAt = rows.find(({item}) => item.id === result.id)?.item.question;
+      const applied = names.length ? `Verified ${names.length} applied: ${names.join("; ")} ` : "";
+      const omitted = result.remainingRequired?.length ?
+        " Required answers still missing or invalid — " + result.remainingRequired.map(
+          id => rows.find(({item}) => item.id === id)?.item.question).join("; ") : "";
+      status.textContent = result.error ?
+        applied + (stoppedAt ? "Stopped at “" + stoppedAt + "”. " : "") + result.error + omitted :
+        `Applied ${names.length} selected answers. ${selected.length === rows.length ? "" : `${rows.length - selected.length} omitted. `}${omitted}`;
+    }
+  } catch {
+    if (attempt === generation) status.textContent = "The form changed or the outcome could not be verified. Check the site and capture the form again.";
+  } finally {
+    applying = false;
+    if (attempt === generation) {
+      if (!retry) clearField();
+      renderBusy(false);
+    } else renderFieldControls();
+  }
+});
+
+editMode.addEventListener("click", async () => {
+  if (busy) return;
+  if (editEnabled) {
+    editEnabled = undefined;
+    fieldOnly = false;
+    newChat();
+    void refreshPreview();
+    return;
+  }
+  if (!project) {
+    status.textContent = "Choose a project folder before enabling field editing.";
+    return;
+  }
+  const attempt = generation;
+  const tab = await activeTab();
+  if (attempt !== generation || busy || !project || !tab || tab.id !== project.tabId ||
+      originOf(tab.url) !== project.origin) return;
+  consentRequest = { project, tabId: tab.id, origin: project.origin, provider: provider.value };
+  editConsentText.textContent = `Enable field editing for project “${project.directory.name}” on ${project.origin} with ${providerLabel(provider.value)}? Page content can influence agent output. Project files explicitly shared in Ask can reach the provider. Field editing shares the previewed field or form questions, plus the instructions or facts you supply. Each write to this site requires separate approval.`;
+  renderFieldControls();
+});
+
+editEnable.addEventListener("click", async () => {
+  const request = consentRequest;
+  if (!request || busy) return;
+  const tab = await activeTab();
+  if (busy || request !== consentRequest || request.project !== project || request.provider !== provider.value ||
+      tab?.id !== request.tabId || originOf(tab.url) !== request.origin) return;
+  editEnabled = request;
+  fieldOnly = true;
+  newChat("Field editing enabled. Capture a field or form to get started.");
+});
+
+editDiscard.addEventListener("click", () => {
+  if (!proposal || busy) return;
+  newChat("Proposal discarded. Capture the field to start another edit.");
+});
+
+editApply.addEventListener("click", async () => {
+  const accepted = proposal;
+  if (!accepted || busy || !editEnabled || (accepted.target.colab && !accepted.target.colabEdit) ||
+      (accepted.target.overleaf && !accepted.target.overleafEdit)) return;
+  const { target, replacement } = accepted;
+  const attempt = generation;
+  applying = true;
+  renderBusy(true, false);
+  clearProposal();
+  try {
+    const tab = await activeTab();
+    if (attempt !== generation || target !== field || !editEnabled ||
+        tab?.id !== target.tabId || tab.url !== target.url ||
+        tab.id !== editEnabled.tabId || originOf(tab.url) !== editEnabled.origin ||
+        project !== editEnabled.project || provider.value !== editEnabled.provider) throw new Error();
+    const injection = target.colabEdit ? await colabScript(target, "apply", replacement) :
+      target.overleafEdit ? await overleafScript(target, "apply", replacement) :
+        await fieldScript("apply", target, replacement);
+    if ((target.colabEdit || target.overleafEdit) && injection?.documentId !== target.documentId) throw new Error();
+    const { result } = injection ?? {};
+    if (attempt !== generation) return;
+    if (!result?.applied) {
+      status.textContent = target.colabEdit ? colabMessage(result?.issue ?? "colab_stale") :
+        target.overleafEdit && result?.issue ? overleafCaptureMessage(result.issue) :
+        result?.error || "The field or page changed. Capture it again.";
+    } else {
+      status.textContent = result.retained ? "Applied. The field contains the approved text." :
+        "The edit was sent. The site changed the field after receiving it.";
+    }
+  } catch {
+    if (attempt === generation) status.textContent = "The field or page changed, or the outcome could not be verified. Check the field before trying again.";
+  } finally {
+    applying = false;
+    if (attempt === generation) clearField();
+    if (attempt === generation) renderBusy(false);
+    else renderFieldControls();
+  }
+});
 
 function clearAttachment() {
   attachmentVersion += 1;
@@ -100,9 +804,12 @@ projectChoose.addEventListener("click", async () => {
   renderBusy(true, false);
   try {
     const [directory, tab] = await Promise.all([window.showDirectoryPicker({ mode: "read" }), activeTab()]);
+    const current = await activeTab();
     if (attempt !== generation || version !== attachmentVersion) return;
     const origin = originOf(tab?.url);
-    if (tab?.id == null || !/^https?:/.test(tab.url ?? "")) throw new Error(tabHint);
+    if (tab?.id == null || current?.id !== tab.id || originOf(current.url) !== origin ||
+        !/^https?:/.test(tab.url ?? "")) throw new Error(tabHint);
+    editEnabled = undefined;
     project = { directory, tabId: tab.id, origin };
     newChat("Project folder selected. Use @file to add a file to your next message.");
   } catch (error) {
@@ -115,7 +822,7 @@ projectChoose.addEventListener("click", async () => {
 });
 
 projectFile.addEventListener("click", async () => {
-  if (busy || !project) return;
+  if (busy || !project || fieldOnly) return;
   const attempt = generation;
   const version = attachmentVersion;
   const { directory } = project;
@@ -139,6 +846,7 @@ projectFile.addEventListener("click", async () => {
 });
 
 projectClear.addEventListener("click", () => {
+  editEnabled = undefined;
   project = undefined;
   newChat("Project closed. Start a new chat.");
   projectChoose.focus();
@@ -155,20 +863,44 @@ function renderBusy(active, canCancel = active) {
   fileRemove.disabled = active;
   projectChoose.disabled = projectFile.disabled = projectClear.disabled = active;
   renderProject();
+  renderFieldControls();
+}
+
+async function checkProviderInstallation() {
+  const name = provider.value;
+  const attempt = generation;
+  try {
+    const result = await chrome.runtime.sendNativeMessage(host, { type: "capabilities", checkProvider: name });
+    if (result?.type === "capabilities" && result.diagnostic === "cli_not_found" &&
+        attempt === generation && !busy && !scope && !status.textContent) {
+      status.textContent = providerError(name, result.diagnostic);
+    }
+  } catch {
+    // Older or disconnected helpers still use the normal Send error path.
+  }
 }
 
 provider.addEventListener("change", () => {
+  editEnabled = undefined;
   project = undefined;
   modelSettings.open = false;
   resetModels(provider.value);
   modelsReady = undefined;
   renderProvider();
   newChat();
+  void checkProviderInstallation();
 });
 
-function newChat(message = "", preserveAttachment = false) {
+function resetTurnContext(preserveAttachment = false, preserveField = false) {
   generation += 1;
+  consentRequest = editTurn = undefined;
+  if (preserveField) clearProposal();
+  else clearField();
   if (!preserveAttachment) clearAttachment();
+}
+
+function newChat(message = "", preserveAttachment = false, preserveField = false) {
+  resetTurnContext(preserveAttachment, preserveField);
   const previous = port;
   port = scope = reply = undefined;
   previous?.disconnect();
@@ -196,14 +928,49 @@ function appendMessage(role, content, context) {
 }
 
 // This function executes in the authorized tab's isolated world.
-function readPage() {
+function readPage(excluded) {
   if (!["http:", "https:"].includes(location.protocol) || !document.body) return null;
-  const selection = window.getSelection()?.toString().trim();
+  const selected = window.getSelection();
+  const fields = [...document.querySelectorAll(excluded)];
+  const range = selected?.rangeCount === 1 && !selected.isCollapsed ? selected.getRangeAt(0) : null;
+  if (range && fields.some(field => range.intersectsNode(field))) {
+    return { error: "The selection touches a field or private area. Select ordinary page text or capture a supported field." };
+  }
+  const selection = range ? selected.toString().trim() : "";
+  if (range && !selection) return { error: "The selection has no readable text. Select text or clear the selection." };
+  let bodyText = "";
+  if (!selection) {
+    // Keep normal rendered text when there are no editable or explicitly private
+    // regions. On forms, read rendered subtrees that do not contain such regions.
+    const mixed = new Set();
+    for (const field of fields) {
+      for (let parent = field.parentElement; parent && !mixed.has(parent); parent = parent.parentElement) mixed.add(parent);
+    }
+    const parts = [];
+    let length = 0;
+    const nodes = [document.body];
+    while (nodes.length && length < 24000) {
+      const node = nodes.pop();
+      if (node.nodeType === Node.TEXT_NODE) {
+        parts.push(node.data);
+        length += node.data.length;
+      } else if (node instanceof HTMLElement && !node.matches(excluded) &&
+          getComputedStyle(node).display !== "none" && getComputedStyle(node).visibility === "visible") {
+        if (mixed.has(node)) {
+          for (let child = node.lastChild; child; child = child.previousSibling) nodes.push(child);
+        } else if (node.innerText) {
+          parts.push(node.innerText);
+          length += node.innerText.length;
+        }
+      }
+    }
+    bodyText = parts.join("\n").trim();
+  }
   return {
     source: selection ? "selection" : "page",
     title: document.title.slice(0, 300).toWellFormed(),
     origin: location.origin.slice(0, 2048),
-    text: (selection || document.body.innerText.trim()).slice(0, 24000).toWellFormed(),
+    text: (selection || bodyText).slice(0, 24000).toWellFormed(),
   };
 }
 
@@ -221,6 +988,7 @@ async function activeTab() {
 }
 
 function showContext(source, text) {
+  delete contextText.dataset.emptyField;
   contextSource.textContent = source;
   contextText.textContent = text;
 }
@@ -230,7 +998,7 @@ function clearPreview(text) {
   const previous = preview;
   preview = undefined;
   previous?.disconnect();
-  showContext("Page context", text);
+  if (!fieldOnly) showContext("Page context", text);
 }
 
 async function refreshPreview() {
@@ -242,14 +1010,15 @@ async function refreshPreview() {
     const [injection] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: installPreview,
-      args: [previewChannel],
+      args: [previewChannel, excludedPageFields],
     });
     if (version !== previewVersion) return;
     const connection = chrome.tabs.connect(tab.id, { name: previewChannel, documentId: injection.documentId });
     preview = connection;
-    connection.onMessage.addListener(({ selection, title }) => {
-      if (preview !== connection) return;
-      if (selection) showContext("Selection", selection);
+    connection.onMessage.addListener(({ selection, title, blocked }) => {
+      if (preview !== connection || fieldOnly) return;
+      if (blocked) showContext("Selection unavailable", "The selection touches a field or private area.");
+      else if (selection) showContext("Selection", selection);
       else showContext("Page text", title || originOf(tab.url));
     });
     connection.onDisconnect.addListener(() => {
@@ -258,7 +1027,7 @@ async function refreshPreview() {
       if (preview === connection) clearPreview(tabHint);
     });
   } catch {
-    if (version === previewVersion) showContext("Page context", tabHint);
+    if (version === previewVersion && !fieldOnly) showContext("Page context", tabHint);
   }
 }
 
@@ -269,6 +1038,7 @@ async function capture(tab) {
     [result] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: readPage,
+      args: [excludedPageFields],
     });
   } catch {
     throw new Error(`This page is unavailable. ${tabHint}`);
@@ -278,6 +1048,7 @@ async function capture(tab) {
     throw new Error("The active page changed. Send again to use the current page.");
   }
   const page = result?.result;
+  if (page?.error) throw new Error(page.error);
   if (!page?.text) throw new Error("This page has no readable text. Choose another web page.");
   if (originOf(tab.url) !== page.origin) {
     throw new Error("The active page changed. Send again to use the current page.");
@@ -292,16 +1063,51 @@ function connect(providerName = "codex") {
     if (message.type === "capabilities" && message.attachment === attachmentProtocol) {
       connectionCapabilities.set(connection, true);
     } else if (message.type === "delta" && reply && !cancel.disabled) {
-      reply.append(message.text);
+      if (editTurn) {
+        if (typeof message.text !== "string" || editTurn.text.length + message.text.length > 160000) {
+          newChat("The provider’s edit response exceeded the supported format.");
+          return;
+        }
+        editTurn.text += message.text;
+      } else reply.append(message.text);
       status.textContent = `${providerLabel(providerName)} is responding…`;
       transcript.scrollTop = transcript.scrollHeight;
     } else if ((message.type === "done" || message.type === "error") && (!busy || reply)) {
       const label = message.status === "interrupted" ? "Cancelled." : "Answer complete.";
-      status.textContent = message.message || label;
+      status.textContent = providerError(providerName, message.diagnostic) || message.message || label;
+      if (editTurn) {
+        const { target, text, facts } = editTurn;
+        editTurn = undefined;
+        const completed = message.type === "done" && message.status === "completed" && !cancel.disabled && target === field;
+        const matches = completed && facts ? parseFormMatches(text, target.formCapture, facts) : undefined;
+        let replacement = completed && !facts ? parseEdit(text, target) : undefined;
+        if (replacement !== undefined && target.colabEdit && target.colabSnapshot.eol === "\r\n") {
+          replacement = replacement.replaceAll("\n", "\r\n");
+        }
+        if (matches) {
+          renderFormReview(target, matches);
+          status.textContent = "Review each answer and its source before applying.";
+        } else if (replacement !== undefined) {
+          proposal = { target, replacement };
+          editTarget.textContent = [target.page.origin, target.label, target.page.title].filter(Boolean).join(" · ");
+          editOriginal.textContent = target.text;
+          editReplacement.textContent = replacement;
+          editReview.hidden = false;
+          status.textContent = "Review the exact replacement before applying.";
+        } else if (message.type === "done" && message.status === "completed" && !cancel.disabled) {
+          status.textContent = facts ? "The provider returned invalid form matches. Capture the form and try again." :
+            "The provider did not return a supported replacement.";
+        }
+        const cancelled = cancel.disabled;
+        if (cancelled) status.textContent = "Cancelled.";
+        if (!proposal && !formProposal) clearField();
+        port = undefined;
+        connection.disconnect();
+      }
       if (reply && !reply.textContent) reply.textContent = status.textContent;
       reply = undefined;
       renderBusy(false);
-      if (message.type === "error" || (providerName === "claude" && message.status === "interrupted")) {
+      if (port === connection && (message.type === "error" || (providerName === "claude" && message.status === "interrupted"))) {
         port = undefined;
         connection.disconnect();
       }
@@ -311,6 +1117,10 @@ function connect(providerName = "codex") {
     const error = chrome.runtime.lastError;
     if (port !== connection) return;
     port = undefined;
+    if (editTurn) {
+      editTurn = undefined;
+      clearField();
+    }
     status.textContent = error ? `Helper: ${error.message}` : "Helper disconnected.";
     if (reply && !reply.textContent) reply.textContent = status.textContent;
     const wasResponding = Boolean(reply);
@@ -357,7 +1167,8 @@ async function negotiateProvider(connection, name, verifyCurrent, checkConnectio
       message => message?.type === "consent", timeout);
     if (granted.provider !== name || granted.granted !== true) throw new Error();
   } catch (error) {
-    if (error === "version_rejected") throw new Error(`This ${label} CLI version is unsupported by the helper.`);
+    const warning = providerError(name, error);
+    if (warning) throw new Error(warning);
     if (error?.message) throw error;
     throw new Error(`The ContextBridge helper could not start an Ask chat with ${label}. Check that your CLI is available and the helper is up to date.`);
   }
@@ -372,13 +1183,29 @@ function negotiateAttachment(connection) {
     message => message?.type === "capabilities"));
 }
 
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
+async function submitTurn(batch = false) {
+  const selectedField = field;
+  const prepared = batch ? formPrepared : undefined;
+  if (batch !== Boolean(selectedField?.formCapture) ||
+      (batch && (!prepared || formFacts.value !== prepared.draft))) return;
   const draft = question.value;
-  const prompt = draft.trim().toWellFormed();
-  if (busy || !prompt) return;
+  const prompt = batch ? "Match supplied facts to the captured form" : draft.trim().toWellFormed();
+  if (busy || !prompt || proposal || siteApproval || formProposal) return;
+  const editing = Boolean(editEnabled);
+  if (editing && selectedField?.colab && !selectedField.colabEdit) {
+    status.textContent = "Capture the Colab code cell again in Field editing.";
+    return;
+  }
+  if (editing && selectedField?.overleaf && !selectedField.overleafEdit) {
+    status.textContent = "Capture the Overleaf editor again in Field editing.";
+    return;
+  }
+  if (fieldOnly && !selectedField) {
+    status.textContent = "Capture a supported field before sending.";
+    return;
+  }
   const selectedProvider = Object.hasOwn(providerProtocols, provider.value) ? provider.value : "codex";
-  const selectedAttachment = attachment;
+  const selectedAttachment = selectedField ? undefined : attachment;
   const selectedLabel = attachmentLabel;
   let selectedVersion = attachmentVersion;
   let attempt = generation;
@@ -392,9 +1219,13 @@ form.addEventListener("submit", async (event) => {
     const tab = await activeTab();
     const pageURL = tab?.url;
     const settings = turnSettings();
-    const { tabId, page } = await capture(tab);
+    if (selectedField) await verifyField(selectedField);
+    if (batch && !formConsent(tab)) throw new Error("Form editing consent changed. Capture it again.");
+    const { tabId, page: capturedPage } = selectedField ?? await capture(tab);
+    const page = batch ? {...capturedPage, text: prepared.text} : capturedPage;
     if (attempt !== generation) return;
     if (project && (project.tabId !== tabId || project.origin !== page.origin)) {
+      editEnabled = undefined;
       project = undefined;
       newChat("The page changed. Choose the project folder again to use project context.");
       return;
@@ -411,11 +1242,12 @@ form.addEventListener("submit", async (event) => {
     }
     if (scope && !port) {
       // A disconnected helper lost the old conversation, but the page is unchanged.
-      newChat("", true);
+      newChat("", true, Boolean(selectedField));
       attempt = generation;
       renderBusy(true, false);
     }
-    const request = { type: "ask", question: prompt, page, ...(selectedProvider === "codex" ? settings : {}),
+    const request = { type: "ask", question: batch ? formMatchPrompt : editing ? editRequest(prompt, selectedField) : prompt,
+      page, ...(selectedProvider === "codex" ? settings : {}),
       ...(selectedAttachment ? { attachment: selectedAttachment } : {}) };
     if (!fitsNativeMessage(request)) throw new Error("The message is too large to send. Reduce the question or page selection.");
 
@@ -449,9 +1281,14 @@ form.addEventListener("submit", async (event) => {
     if (selectedAttachment && !connectionCapabilities.get(connection)) {
       throw new Error("This chat helper does not confirm attachment support. Start a new chat to attach a file.");
     }
+    if (selectedField) {
+      await verifyField(selectedField);
+      checkConnection(connection);
+    }
+    if (editing) editTurn = { target: selectedField, text: "", facts: prepared?.facts };
     connection.postMessage(request);
     scope = { tabId, origin: page.origin };
-    appendMessage("You", prompt, `${page.source === "selection" ? "Selection" : "Page text"} · ${page.title || page.origin}${selectedAttachment ? ` · File: ${selectedLabel}` : ""}`);
+    appendMessage("You", prompt, `${page.source === "field" ? page.title : (page.source === "selection" ? "Selection" : "Page text") + " · " + (page.title || page.origin)}${selectedAttachment ? ` · File: ${selectedLabel}` : ""}`);
     reply = appendMessage(providerLabel(selectedProvider), "");
     if (question.value === draft) question.value = "";
     clearAttachment();
@@ -463,10 +1300,18 @@ form.addEventListener("submit", async (event) => {
       port = undefined;
       newConnection.disconnect();
     }
+    if (editTurn) editTurn = undefined;
+    if (selectedField && error.message.includes("Capture it again")) clearField();
     status.textContent = error.message;
     renderBusy(false);
   }
+}
+
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void submitTurn();
 });
+formMatch.addEventListener("click", () => void submitTurn(true));
 
 question.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" || event.shiftKey || event.altKey ||
@@ -485,14 +1330,17 @@ cancel.addEventListener("click", () => {
   }
 });
 reset.addEventListener("click", () => {
+  if (applying) return;
   newChat();
   question.focus();
 });
 
 chrome.tabs.onActivated.addListener(async ({ windowId, tabId }) => {
   if (windowId !== await panelWindow) return;
+  if (fieldOnly) newChat("The active tab changed. Capture a field to continue.");
   clearAttachment();
   if (project && tabId !== project.tabId) {
+    editEnabled = undefined;
     project = undefined;
     newChat();
   } else if (scope ? tabId !== scope.tabId : busy) newChat();
@@ -505,13 +1353,17 @@ chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
   // completed navigation before treating a missing URL as a scope change.
   if (project?.tabId === tabId && (url || change.status === "complete") &&
       originOf(url) !== project.origin) {
+    editEnabled = undefined;
     project = undefined;
     newChat();
   } else if (scope?.tabId === tabId && (url || change.status === "complete") &&
       originOf(url) !== scope.origin) newChat();
   if (!tab.active) return;
   // Navigation can revoke activeTab before the new URL becomes visible.
-  if (change.url || change.status === "loading") clearAttachment();
+  if (change.url || change.status === "loading") {
+    if (fieldOnly || consentRequest) newChat("The page changed. Capture a field to continue.");
+    clearAttachment();
+  }
   if (change.status === "loading") clearPreview("Waiting for the page to load…");
   else void refreshPreview();
 });
@@ -524,4 +1376,6 @@ chrome.runtime.onMessage.addListener((message, sender) => {
 
 renderProvider();
 renderProject();
+renderFieldControls();
+void checkProviderInstallation();
 void refreshPreview();

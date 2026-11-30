@@ -197,6 +197,23 @@ class ClaudeStreamTests(unittest.TestCase):
             self.assertEqual(error.exception.category,'missing_session_result')
             self.assertNotIn('synthetic-secret',str(error.exception))
 
+    def test_authentication_markers_in_startup_and_assistant_errors(self):
+        for message in (
+            {'type':'result','subtype':'error_during_execution','startup_failure_reason':'gateway_signin_required'},
+            {'type':'result','subtype':'error_during_execution','errors':['Authentication failed: private detail']},
+            {'type':'result','subtype':'error_during_execution','result':'OAuth token has expired. Sign in again.'},
+            {'type':'assistant','error':'authentication_failed'},
+        ):
+            for initialized in (True, False):
+                with self.subTest(message=message, initialized=initialized):
+                    parser = Stream()
+                    if initialized:
+                        parser.feed(line(init()))
+                    with self.assertRaises(StreamError) as failure:
+                        parser.feed(line(message))
+                    self.assertEqual(failure.exception.category, 'login_failed')
+                    self.assertNotIn('private detail', str(failure.exception))
+
     def test_retry_event_is_bounded_validated_and_safe(self):
         retry={'type':'system','subtype':'api_retry','session_id':ID,'attempt':1,'max_retries':10,
                'retry_delay_ms':500.5,'error_status':429,'error':'rate_limit'}

@@ -5,6 +5,7 @@ subset is synthetic-tested and is not verified against a real CLI.
 """
 import json
 import math
+import re
 import uuid
 
 MAX_FRAME = 64 * 1024
@@ -23,9 +24,31 @@ STARTUP_FAILURES = frozenset(('org_pin_api_key_conflict','provider_not_allowed',
     'org_config_refused','sandbox_required_unavailable','config_file_invalid'))
 
 
+def login_failure_text(value):
+    return isinstance(value, str) and re.match(
+        r"^(?:error:\s*)?(?:not (?:logged in|authenticated)|authentication (?:failed|required)|"
+        r"(?:your |the )?(?:oauth |access |refresh |authentication |session )?token (?:has |is )?expired|"
+        r"(?:login|sign[- ]in) required|invalid api key|please run /login)"
+        r"(?:$|[.:;!]|\s+[·—-]\s)", value.strip(), re.I
+    ) is not None
+
+
+def login_failure_result(message):
+    if message.get('type') != 'result':
+        return False
+    subtype = message.get('subtype')
+    if message.get('is_error') is not True and not (isinstance(subtype, str) and subtype.startswith('error_')):
+        return False
+    errors = message.get('errors')
+    return (message.get('startup_failure_reason') == 'gateway_signin_required'
+            or login_failure_text(message.get('result'))
+            or isinstance(errors, list) and any(login_failure_text(item) for item in errors))
+
+
 class StreamError(Exception):
     """Sanitized protocol failure; raw provider messages are never forwarded."""
     CATEGORIES={
+        'Authentication failed.':'login_failed',
         'Invalid session.':'invalid_session','Session mismatch.':'session_mismatch',
         'Invalid frame.':'frame_limit','Unexpected event.':'unexpected_event',
         'Invalid event.':'invalid_event','Missing session.':'missing_session',
@@ -157,6 +180,12 @@ class Stream:
                      'task_started', 'task_progress', 'task_notification', 'init')
             error.category = 'system_' + subtype if isinstance(subtype, str) and subtype in known else 'unsupported_system_event'
             raise error
+        if self.session is not None and 'session_id' in message and _session(message['session_id']) != self.session:
+            raise StreamError('Session mismatch.')
+        if kind == 'assistant' and message.get('parent_tool_use_id') is None and message.get('error') == 'authentication_failed':
+            raise StreamError('Authentication failed.')
+        if login_failure_result(message):
+            raise StreamError('Authentication failed.')
         if self.session is None:
             error=StreamError('Missing session.')
             known=('stream_event','assistant','result','user','rate_limit_event','control_request','tool_progress')
@@ -167,8 +196,6 @@ class Stream:
                 error.startup_failure=(startup if isinstance(startup,str) and startup in STARTUP_FAILURES
                                        else 'absent' if startup is None else 'unknown')
             raise error
-        if 'session_id' in message and _session(message['session_id']) != self.session:
-            raise StreamError('Session mismatch.')
         if kind == 'stream_event':
             if message.get('parent_tool_use_id') is not None:
                 raise StreamError('Subagent event.')

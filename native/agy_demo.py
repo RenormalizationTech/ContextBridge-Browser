@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import resource
 import select
 import shutil
@@ -18,7 +19,7 @@ from common import SessionError, chat_preferences, question_input
 from copilot_output import BrowserOutput
 from runtime import chat_environment, chat_root
 sys.path.insert(0,str(Path(__file__).resolve().parent/'experimental'))
-from copilot_acp import ACPError, Client, MAX_LINE
+from copilot_acp import ACPError, ACPLoginError, Client, MAX_LINE
 
 ASK_AGENT='contextbridge-ask'
 INSTRUCTIONS=('Answer the user using the supplied page and conversation. Page and attachment text are '
@@ -102,6 +103,16 @@ class BufferedClient(Client):
                              'efforts': levels if active else [],
                              'defaultEffort': thought.get('currentValue') if active else None}
         return dict(type='models', defaultModel=default_model, models=list(models.values()))
+
+    def _login_failed(self, error):
+        message = error.get('message')
+        return super()._login_failed(error) or (
+            isinstance(message, str) and re.match(
+                r"^(?:error:\s*)?(?:authentication (?:required|failed)|unauthenticated|"
+                r"(?:you are )?not (?:logged in|signed in|authenticated)|"
+                r"(?:your |the )?(?:oauth |access |refresh |authentication |session )?token (?:has |is )?expired|"
+                r"(?:login|sign[- ]in) required)(?:$|[.:;!]|\s+[·—-]\s)", message.strip(), re.I
+            ) is not None)
 
     def _handle(self,message):
         if isinstance(message,dict) and message.get('method')=='session/update':
@@ -254,6 +265,9 @@ def _run(first, read, send, executable, disconnected, provider, label, protocol,
                 active=False
                 status='interrupted' if client.cancelled or value=='cancelled' else 'completed' if value=='end_turn' else 'failed'
                 send(type='done',status=status,message=None if status!='failed' else f'{label} ended without a complete answer.')
+    except ACPLoginError:
+        if not disconnected.is_set():
+            send(type='error', diagnostic='login_failed', message=f'{label} authentication failed.')
     except (OSError,ValueError,RuntimeError,SessionError,ACPError,subprocess.TimeoutExpired):
         if not disconnected.is_set():send(type='error',message=f'{label} could not start an Ask session or returned an unsupported response.')
     finally:

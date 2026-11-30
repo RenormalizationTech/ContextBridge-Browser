@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "native"))
-from codex import Session
+from codex import CodexLoginError, Session
 from common import SessionError, question_input
 import host
 from host import read_message
@@ -48,7 +48,7 @@ class CodexSessionTest(unittest.TestCase):
              patch.object(host,'send_browser') as send, patch.object(host,'launch') as launch:
             self.assertEqual(host.main(),0)
             launch.assert_not_called()
-            send.assert_called_once_with(type='error', message='Claude Code is unavailable in this helper.')
+            send.assert_called_once_with(type='error', diagnostic='cli_not_found', message='Claude Code CLI not found.')
 
     def test_agy_selection_fails_closed_without_starting_codex(self):
         command=['host.py','--codex','/unused','--auth-file','/unused','--extension-id','fixture','chrome-extension://fixture/']
@@ -58,7 +58,26 @@ class CodexSessionTest(unittest.TestCase):
              patch.object(host,'send_browser') as send, patch.object(host,'launch') as launch:
             self.assertEqual(host.main(),0)
             launch.assert_not_called()
-            send.assert_called_once_with(type='error', message='Antigravity is unavailable in this helper.')
+            send.assert_called_once_with(type='error', diagnostic='cli_not_found', message='Antigravity CLI not found.')
+
+    def test_authentication_failures(self):
+        self.ask()
+        self.respond(self.requests()[-1], {})
+        with self.assertRaises(CodexLoginError):
+            self.respond(self.requests()[-1], {"account": None})
+        self.session.call("account/read", {}, lambda result: None)
+        with self.assertRaises(CodexLoginError):
+            self.session.rpc_message({"id": self.requests()[-1]["id"],
+                                      "error": {"message": "Your access token has expired"}})
+
+    def test_authentication_failure_after_turn_started(self):
+        self.start_turn()
+        params = {"threadId": self.session.thread, "turnId": self.session.turn}
+        self.session.rpc_message({"method": "error", "params": {
+            **params, "error": {"codexErrorInfo": "unauthorized"}, "willRetry": False}})
+        with self.assertRaises(CodexLoginError):
+            self.session.rpc_message({"method": "turn/completed", "params": {
+                **params, "turn": {"id": self.session.turn, "status": "failed"}}})
 
     def requests(self):
         return [json.loads(line) for line in self.process.stdin.getvalue().splitlines()]
@@ -197,7 +216,7 @@ class CodexSessionTest(unittest.TestCase):
                 events.put(("browser", None))
             return reader
 
-        args = ["host.py", "--codex", "codex", "--auth-file", "auth",
+        args = ["host.py", "--codex", sys.executable,
                 "--extension-id", "abc", "chrome-extension://abc/"]
         with tempfile.TemporaryDirectory() as folder, patch('runtime.Path.home', return_value=Path(folder)), \
              patch.object(sys, "argv", args), patch.object(host, "read_message", return_value={"type": "ask"}), \
@@ -253,8 +272,8 @@ class CodexSessionTest(unittest.TestCase):
             process.stdin.write(struct.pack("=I", len(payload)) + payload)
             process.stdin.flush()
             self.assertEqual(read_message(process.stdout), {"type": "capabilities", "attachment": "utf8-text-v1"})
-            self.assertEqual(read_message(process.stdout)["type"], "error")
-            self.assertEqual(process.wait(timeout=5), 1)
+            self.assertEqual(read_message(process.stdout)["diagnostic"], "cli_not_found")
+            self.assertEqual(process.wait(timeout=5), 0)
 
     def test_browser_frame_validation(self):
         payload = json.dumps({"type": "cancel"}).encode()

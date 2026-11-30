@@ -43,3 +43,16 @@ select { display: block; width: 100%; margin-top: 2px; padding: 5px; color: inhe
 #attachment-name { white-space: pre-wrap; }
 .project-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 5px; }
 #project-status { overflow-wrap: anywhere; }
+
+[hidden] { display: none !important; }
+#edit-consent, #edit-review, #site-review, #site-result { border: 1px solid var(--line); border-radius: 7px; padding: 9px; margin-bottom: 9px; }
+#edit-target { margin: 0 0 8px; overflow-wrap: anywhere; }
+.edit-text pre { margin: 3px 0 9px; padding: 5px; border: 1px solid var(--line); max-height: 9em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.edit-text pre:empty::before, #context-text[data-empty-field]::before { content: "(empty text)"; opacity: .75; }
+.form-answer { min-width: 0; border: 1px solid var(--line); border-radius: 7px; margin: 0 0 8px; }
+.form-answer legend, .form-answer-detail, .form-answer-issue { overflow-wrap: anywhere; }
+.form-answer input:not([type="checkbox"]) { width: 100%; padding: 5px; font: inherit; }
+.form-answer textarea { min-height: 5em; }
+.form-answer-detail, .form-answer-issue { margin: 6px 0 0; white-space: pre-wrap; }
+.form-answer-issue:empty { display: none; }
+#form-destination { overflow-wrap: anywhere; }

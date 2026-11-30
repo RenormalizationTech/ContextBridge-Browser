@@ -13,7 +13,7 @@ import tempfile
 import threading
 
 from common import SessionError
-from codex import Session, read_rpc
+from codex import CodexLoginError, Session, read_rpc
 from runtime import chat_root, discover_provider, launch
 
 MAX_MESSAGE = 256 * 1024
@@ -84,6 +84,13 @@ def close_process(process):
     process.wait()
 
 
+def provider_path(args, name):
+    configured = getattr(args, name)
+    if configured:
+        return configured if Path(configured).is_file() and os.access(configured, os.X_OK) else None
+    return discover_provider(name)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--codex")
@@ -109,7 +116,11 @@ def main():
         if first is None:
             return 0
         if first.get("type") == "capabilities":
-            send_browser(type="capabilities", attachment="utf8-text-v1")
+            capabilities = {"type": "capabilities", "attachment": "utf8-text-v1"}
+            provider = first.get("checkProvider")
+            if provider in ("codex", "claude", "agy", "copilot") and not provider_path(args, provider):
+                capabilities["diagnostic"] = "cli_not_found"
+            send_browser(**capabilities)
             return 0
         if first.get("type") == "hello":
             send_browser(type="capabilities", attachment="utf8-text-v1")
@@ -131,18 +142,21 @@ def main():
                 send_browser(type="error", message="Unsupported provider.")
                 return 0
             label, module = providers[provider]
-            executable = getattr(args, provider) or discover_provider(provider)
+            executable = provider_path(args, provider)
             if not executable:
-                send_browser(type="error", message=f"{label} is unavailable in this helper.")
+                send_browser(type="error", diagnostic="cli_not_found", message=f"{label} CLI not found.")
                 return 0
             import_module(module).run(first, lambda: read_message(sys.stdin.buffer.raw), send_browser,
                                       executable, output_fd=sys.stdout.fileno())
             return 0
-        if not args.codex:
-            send_browser(type="error", message="Codex is unavailable in this helper. Register a Codex CLI login to use it.")
+        codex = provider_path(args, "codex")
+        if not codex:
+            send_browser(type="error", diagnostic="cli_not_found", message="Codex CLI not found.")
             return 0
+        if args.auth_file and not Path(args.auth_file).is_file():
+            raise CodexLoginError()
         with tempfile.TemporaryDirectory(prefix="contextbridge-browser-", dir=chat_root()) as scratch:
-            process, work = launch(Path(scratch).resolve(), args.codex, args.auth_file)
+            process, work = launch(Path(scratch).resolve(), codex, args.auth_file)
             codex_reader = None
             try:
                 events = queue.Queue()
@@ -156,6 +170,9 @@ def main():
                 close_process(process)
                 if codex_reader is not None:
                     codex_reader.join()
+    except CodexLoginError as error:
+        send_browser(type="error", diagnostic="login_failed", message=str(error))
+        return 1
     except SessionError as error:
         send_browser(type="error", message=str(error))
         return 1

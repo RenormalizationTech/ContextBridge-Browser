@@ -5,6 +5,14 @@ import vm from 'node:vm';
 
 const attachmentSource = await readFile(new URL('../extension/attachment.js', import.meta.url), 'utf8');
 const attachment = await import(`data:text/javascript;base64,${Buffer.from(attachmentSource).toString('base64')}`);
+const errorSource = await readFile(new URL('../extension/provider-errors.js', import.meta.url), 'utf8');
+const { providerError } = await import(`data:text/javascript;base64,${Buffer.from(errorSource).toString('base64')}`);
+const fieldSource = await readFile(new URL('../extension/field.js', import.meta.url), 'utf8');
+const fieldTools = await import(`data:text/javascript;base64,${Buffer.from(fieldSource).toString('base64')}`);
+const overleafSource = await readFile(new URL('../extension/overleaf.js', import.meta.url), 'utf8');
+const overleafTools = await import(`data:text/javascript;base64,${Buffer.from(overleafSource).toString('base64')}`);
+const colabSource = await readFile(new URL('../extension/colab.js', import.meta.url), 'utf8');
+const colabTools = await import(`data:text/javascript;base64,${Buffer.from(colabSource).toString('base64')}`);
 const panelSource = (await readFile(new URL('../extension/panel.js', import.meta.url), 'utf8'))
   .replace(/^import .*;\n/gm, '');
 
@@ -42,9 +50,48 @@ function harness(modes) {
     windows: { getCurrent: async () => ({ id: 1 }) },
     tabs: { query: async () => [{ ...tab }], onActivated: event(), onUpdated: event(),
       connect: () => ({ onMessage: event(), onDisconnect: event(), disconnect() {} }) },
-    scripting: { executeScript: async ({ func }) => func.name === 'readPage'
-      ? [{ result: { source: 'page', title: 'Fixture', origin: new URL(tab.url).origin, text: 'page' } }]
-      : [{ documentId: 'fixture' }] },
+    scripting: { executeScript: async ({ func, args, target, world }) => {
+      if (func.name === 'colabOperation') {
+        assert.equal(world, 'MAIN');
+        assert.equal(target.tabId, tab.id);
+        assert.equal(args[0], tab.url);
+        (state.colabCalls ??= []).push(args[1] === 'apply' ?
+          [args[1], target.documentIds?.[0], args[3]] : [args[1], target.documentIds?.[0]]);
+        if (state.colabResults && Object.hasOwn(state.colabResults, args[1])) {
+          const result = state.colabResults[args[1]];
+          return [{documentId: 'notebook-document', result: typeof result === 'function' ? result() : result}];
+        }
+        if (args[1] === 'apply') return [{documentId: 'notebook-document', result: {applied: true, retained: true}}];
+        return [{documentId: 'notebook-document', result: state.colabSnapshot}];
+      }
+      if (func.name === 'overleafEditorOperation') {
+        assert.equal(world, 'MAIN');
+        assert.equal(target.tabId, tab.id);
+        assert.equal(args[0], tab.url);
+        if (args[1]) (state.overleafEditCalls ??= []).push([args[1], target.documentIds?.[0], args[3]]);
+        if (state.overleafResults && Object.hasOwn(state.overleafResults, args[1])) {
+          return [{documentId: 'overleaf-document', result: state.overleafResults[args[1]]}];
+        }
+        if (args[1] === 'verify') return [{ documentId: 'overleaf-document', result: {ok: true} }];
+        if (args[1] === 'apply') return [{ documentId: 'overleaf-document', result: {applied: true, retained: true} }];
+        const documentId = state.overleafDocumentId ?? 'overleaf-document';
+        (state.overleafCalls ??= []).push(target.documentIds?.[0]);
+        return [{ documentId, result: state.overleafSnapshot }];
+      }
+      assert.notEqual(world, 'MAIN');
+      if (func.name === 'readPage') return [{ result: { source: 'page', title: 'Fixture', origin: new URL(tab.url).origin, text: 'page' } }];
+      if (func.name !== 'fieldOperation') return [{ documentId: 'fixture' }];
+      if (args[0] === 'capture') return [{ documentId: 'fixture', result: state.captureField
+        ? await state.captureField()
+        : { kind: 'Textarea', label: 'Local-only name', selected: true, text: '  field text\n', multiline: true } }];
+      assert.deepEqual(Array.from(target.documentIds), ['fixture']);
+      if (args[0] === 'verify') return [{ result: { ok: true } }];
+      if (args[0] === 'apply') {
+        (state.applied ??= []).push(args[3]);
+        return [{ result: { applied: true, retained: true } }];
+      }
+      return [{ result: null }];
+    } },
     runtime: { onMessage: event(), lastError: null,
       connectNative() {
         const mode = state.modes.shift();
@@ -61,7 +108,7 @@ function harness(modes) {
             }
             if (message.type === 'select_provider' && mode !== 'delayed-provider') queueMicrotask(() => {
               if (mode === 'old') this.onDisconnect.fire();
-              else if (mode === 'missing-cli') this.onMessage.fire({type:'error'});
+              else if (mode === 'missing-cli') this.onMessage.fire({type:'error', diagnostic:'cli_not_found'});
               else {
                 const [protocol, consent] = {
                   claude: ['claude-ask-v4', 'claude-cli-v2'],
@@ -78,29 +125,35 @@ function harness(modes) {
               }
             });
             if (message.type === 'consent') queueMicrotask(() => {
+              if (mode === 'logged-out') {
+                this.onMessage.fire({type:'error', diagnostic:'login_failed'});
+                return;
+              }
               if (mode === 'unsupported-version') {
                 this.onMessage.fire({type:'error',diagnostic:'version_rejected'});
                 return;
               }
               if (mode === 'navigate-after-consent') tab.url = 'https://example.test/other';
+              state.onConsent?.();
               this.onMessage.fire({type:'consent',provider:message.provider,granted:mode !== 'denied'});
               if (mode === 'disconnect-after-consent') this.onDisconnect.fire();
             });
             if (message.type === 'ask') queueMicrotask(() => {
               if (mode !== 'old') this.onMessage.fire({ type: 'capabilities', attachment: 'utf8-text-v1' });
+              if (mode === 'edit') this.onMessage.fire({type: 'delta', text: '{"replacement":"after\\n  text"}'});
               this.onMessage.fire({ type: 'done', status: 'completed' });
             });
           } };
         state.ports.push(port); return port;
       } } };
-  const context = { document, chrome, ...attachment, setSettingsBusy() {}, resetModels() {}, pendingModels() {}, refreshModelEfforts() {}, turnSettings: () => state.settings ?? {},
+  const context = { document, chrome, providerError, ...fieldTools, ...overleafTools, ...colabTools, crypto: {randomUUID: () => "token"}, ...attachment, setSettingsBusy() {}, resetModels() {}, pendingModels() {}, refreshModelEfforts() {}, turnSettings: () => state.settings ?? {},
     loadModels: async () => { state.modelLoads++; }, installPreview: function installPreview() {}, previewChannel: 'fixture',
     window: {
       confirm() { assert.fail('Ask must not open a confirmation dialog'); },
       async showDirectoryPicker(options) { assert.equal(options.mode, 'read'); return directory; },
       async showOpenFilePicker(options) { assert.equal(options.startIn, directory); return [handle]; },
     },
-    URL, setTimeout, clearTimeout, TextEncoder, queueMicrotask };
+    URL, Date: {now: () => state.now?.() ?? Date.now()}, setTimeout, clearTimeout, TextEncoder, queueMicrotask };
   vm.runInNewContext(panelSource, context);
   const file = { name: 'note.txt', size: 7, arrayBuffer: async () => Uint8Array.from(Buffer.from('fixture')).buffer };
   async function select() {
@@ -186,6 +239,40 @@ test('Claude selection binds context to the acknowledged port and resets on swit
   assert.deepEqual(h.state.ports[1].sent.map(m => m.type), ['select_provider', 'consent', 'ask']);
 });
 
+test('Model settings show the selected provider’s recovery message', async () => {
+  const source = await readFile(new URL('../extension/models.js', import.meta.url), 'utf8');
+  const h = harness([]);
+  const context = {
+    document: {querySelector: h.el}, chrome: h.chrome, providerError,
+    Option: class { constructor(label, value) { this.label = label; this.value = value; } },
+  };
+  vm.runInNewContext(source.replace(/^import .*;$/gm, '').replace(/^export /gm, ''), context);
+  for (const [name, diagnostic, expected] of [
+    ['codex', 'login_failed', /Codex login failed.*codex login/],
+    ['agy', 'cli_not_found', /Antigravity CLI not found.*--agy/],
+    ['claude', 'unclassified', /CLI choices unavailable/],
+  ]) {
+    h.chrome.runtime.sendNativeMessage = async () => ({type:'error', diagnostic});
+    context.resetModels(name);
+    await context.loadModels('fixture');
+    assert.match(h.el('#model-status').textContent, expected);
+    assert.equal(h.el('#model-status').hidden, false);
+  }
+});
+
+test('Selecting a missing CLI shows install guidance without launching a chat', async () => {
+  const h = harness([]);
+  h.chrome.runtime.sendNativeMessage = async (_host, request) => {
+    assert.deepEqual({...request}, {type:'capabilities', checkProvider:'agy'});
+    return {type:'capabilities', diagnostic:'cli_not_found'};
+  };
+  h.el('#provider').value = 'agy';
+  h.el('#provider').events.change();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(h.el('#status').textContent, /Antigravity CLI not found/);
+  assert.equal(h.state.ports.length, 0);
+});
+
 test('older Claude acknowledgement cannot receive Ask context', async () => {
   const h=harness(['old-claude']);h.el('#provider').value='claude';await h.submit();
   assert.deepEqual(h.state.ports[0].sent.map(m=>m.type),['select_provider']);
@@ -195,12 +282,23 @@ test('Missing CLI and unsupported versions stop before context', async () => {
   const missing = harness(['missing-cli']); missing.el('#provider').value = 'claude';
   await missing.select(); await missing.submit();
   assert.deepEqual(missing.state.ports[0].sent.map(m => m.type), ['select_provider']);
-  assert.match(missing.el('#status').textContent, /could not start an Ask chat with Claude Code/);
+  assert.match(missing.el('#status').textContent, /Claude Code CLI not found/);
   for (const provider of ['claude', 'agy', 'copilot']) {
     const h = harness(['unsupported-version']); h.el('#provider').value = provider;
     await h.select(); await h.submit();
     assert.deepEqual(h.state.ports[0].sent.map(m => m.type), ['select_provider', 'consent']);
     assert.match(h.el('#status').textContent, /CLI version is unsupported/);
+    assert.equal(h.el('#attachment-info').hidden, false);
+  }
+});
+
+test('Login failures name the CLI recovery command and preserve unsent context', async () => {
+  for (const [provider, login] of Object.entries({claude:'claude', agy:'agy acp --login', copilot:'copilot login'})) {
+    const h = harness(['logged-out']);
+    h.el('#provider').value = provider;
+    await h.select(); await h.submit();
+    assert.deepEqual(h.state.ports[0].sent.map(m => m.type), ['select_provider', 'consent']);
+    assert.ok(h.el('#status').textContent.includes(`login failed. Run ${login} in a terminal`));
     assert.equal(h.el('#attachment-info').hidden, false);
   }
 });
@@ -366,4 +464,425 @@ test('new attachment against an old helper fails closed and ordinary chat still 
   await h.submit();
   assert.equal(h.state.ports[1].sent[0].type, 'ask');
   assert.equal('attachment' in h.state.ports[1].sent[0], false);
+});
+
+for (const [provider, label] of [['agy', 'Antigravity'], ['copilot', 'GitHub Copilot']]) {
+  test(`${label} uses its negotiated provider session for a field edit and applies only after review`, async () => {
+    const h = harness(['edit']);
+    h.el('#provider').value = provider;
+    h.el('#provider').events.change();
+    await h.el('#project-choose').events.click();
+    await h.el('#edit-mode').events.click();
+    assert.match(h.el('#edit-consent-text').textContent, new RegExp(label));
+    assert.equal(h.state.ports.length, 0);
+    await h.el('#edit-enable').events.click();
+    await h.el('#field-capture').events.click();
+    assert.equal(h.el('#context-text').textContent, '  field text\n');
+    await h.submit();
+    const [port] = h.state.ports;
+    assert.deepEqual(port.sent.map(message => message.type), ['select_provider', 'consent', 'ask']);
+    const request = port.sent[2];
+    assert.deepEqual(request.page, {
+      source: 'field', title: 'Textarea selection', origin: 'https://example.test', text: '  field text\n',
+    });
+    assert.match(request.question, /"replacement"/);
+    assert.doesNotMatch(JSON.stringify(request), /Local-only name|Fixture Project/);
+    assert.equal(h.el('#edit-original').textContent, '  field text\n');
+    assert.equal(h.el('#edit-replacement').textContent, 'after\n  text');
+    assert.equal(h.state.applied, undefined);
+    await h.el('#edit-apply').events.click();
+    await h.el('#edit-apply').events.click();
+    assert.deepEqual(h.state.applied, ['after\n  text']);
+  });
+}
+
+test('field Ask revalidates the field and clears the transcript when the helper session is lost', async () => {
+  const h = harness(['new', 'new']);
+  await h.el('#field-capture').events.click();
+  await h.submit();
+  assert.equal(h.el('#transcript').children.length, 2);
+  h.state.ports[0].disconnect();
+  await h.submit();
+  assert.equal(h.el('#transcript').children.length, 2);
+  assert.equal(h.state.ports[1].sent[0].page.text, '  field text\n');
+  assert.equal(h.state.ports[1].sent[0].page.source, 'field');
+});
+
+test('Ask switches page and field context within one provider session, including blocked captures', async () => {
+  const h = harness(['new']);
+  h.el('#provider').value = 'claude';
+  h.el('#provider').events.change();
+  await h.el('#project-choose').events.click();
+  await h.submit();
+  const [port] = h.state.ports;
+  const messages = h.el('#transcript').children.slice();
+  let disconnects = 0;
+  port.onDisconnect.addListener(() => disconnects++);
+  await h.el('#project-file').events.click();
+  assert.equal(h.el('#attachment-info').hidden, false);
+
+  const capture = h.el('#field-capture').events.click;
+  await capture();
+  assert.equal(h.el('#attachment-info').hidden, true);
+  assert.deepEqual(h.el('#transcript').children, messages);
+  await h.submit();
+  assert.equal(h.el('#transcript').children.length, 4);
+
+  h.state.captureField = () => ({
+    kind: 'Text input', label: 'Local label', selected: false, text: 'replacement capture', multiline: false,
+  });
+  await capture();
+  await h.submit();
+  assert.equal(h.el('#transcript').children.length, 6);
+
+  h.state.captureField = () => ({error: 'Unsupported control.'});
+  await capture();
+  assert.equal(h.el('#context-text').textContent, 'Unsupported control.');
+  assert.equal(h.el('#send').disabled, true);
+  await h.submit();
+  assert.match(h.el('#status').textContent, /Capture a supported field/);
+  assert.equal(h.el('#transcript').children.length, 6);
+  assert.equal(port.sent.length, 5);
+
+  h.el('#field-clear').events.click();
+  await h.submit();
+  assert.equal(h.state.ports.length, 1);
+  assert.equal(disconnects, 0);
+  assert.equal(h.el('#transcript').children.length, 8);
+  assert.deepEqual(h.el('#transcript').children.slice(0, 2), messages);
+  assert.deepEqual(port.sent.map(message => message.type), ['select_provider', 'consent', 'ask', 'ask', 'ask', 'ask']);
+  const requests = port.sent.slice(2);
+  assert.deepEqual(requests.map(({page: {source, text}}) => [source, text]), [
+    ['page', 'page'], ['field', '  field text\n'], ['field', 'replacement capture'], ['page', 'page'],
+  ]);
+  assert.ok(requests.every(request => !('attachment' in request)));
+});
+
+test('New chat invalidates a capture still awaiting the page', async () => {
+  const h = harness(['new']);
+  let complete;
+  let started;
+  const captureStarted = new Promise(resolve => { started = resolve; });
+  h.state.captureField = () => new Promise(resolve => { complete = resolve; started(); });
+  await h.submit();
+  const capture = h.el('#field-capture').events.click();
+  await captureStarted;
+  h.el('#reset').events.click();
+  complete({kind: 'Textarea', text: 'late capture'});
+  await capture;
+  assert.equal(h.el('#send').disabled, true);
+  assert.equal(h.el('#transcript').children.length, 0);
+  assert.doesNotMatch(h.el('#context-text').textContent, /late capture/);
+});
+
+test('Overleaf Ask sends only previewed model text through the existing session', async () => {
+  const h = harness(['new']);
+  h.tab.url = 'https://www.overleaf.com/project/fixture';
+  await h.submit();
+  h.state.overleafSnapshot = { docId: 'private-id', name: 'main.tex', length: 50,
+    anchor: 30, head: 38, text: '  model\n' };
+  await h.el('#field-capture').events.click();
+  assert.match(h.el('#context-source').textContent, /main.tex.*Overleaf TeX selection/);
+  assert.equal(h.el('#context-text').textContent, '  model\n');
+  assert.equal(h.el('#transcript').children.length, 2);
+  await h.submit();
+  assert.equal(h.state.ports.length, 1);
+  const request = h.state.ports[0].sent[1];
+  assert.deepEqual(request.page, { source: 'field', origin: 'https://www.overleaf.com',
+    title: 'Overleaf TeX selection', text: '  model\n' });
+  assert.doesNotMatch(JSON.stringify(request), /private-id|main\.tex/);
+  assert.deepEqual(h.state.overleafCalls, [undefined, 'overleaf-document', 'overleaf-document']);
+  assert.equal(h.el('#transcript').children.length, 4);
+});
+
+test('Overleaf rejects a stale selection, active file, source text, or browser document before sending', async () => {
+  for (const mutate of [
+    state => state.overleafSnapshot = {...state.overleafSnapshot, anchor: 0, head: 3},
+    state => state.overleafSnapshot = {...state.overleafSnapshot, docId: 'other-file'},
+    state => state.overleafSnapshot = {...state.overleafSnapshot, text: 'new'},
+    state => state.overleafDocumentId = 'replacement-document',
+  ]) {
+    const h = harness(['new']);
+    h.tab.url = 'https://overleaf.com/project/fixture';
+    h.state.overleafSnapshot = {docId: 'fixture', name: 'main.tex', length: 7, anchor: 1, head: 4, text: 'old'};
+    await h.el('#field-capture').events.click();
+    mutate(h.state);
+    await h.submit();
+    assert.match(h.el('#status').textContent, /Capture it again/);
+    assert.equal(h.el('#send').disabled, true);
+    assert.equal(h.state.ports.length, 0);
+  }
+});
+
+test('Overleaf capture fails closed in Ask and Field editing when the editor is hidden', async () => {
+  const h = harness(['new']);
+  h.tab.url = 'https://www.overleaf.com/project/fixture';
+  h.state.overleafSnapshot = {issue: 'hidden'};
+  await h.el('#field-capture').events.click();
+  assert.match(h.el('#context-text').textContent, /CodeMirror view is hidden/);
+  await h.submit();
+  assert.equal(h.state.ports.length, 0);
+
+  await h.el('#project-choose').events.click();
+  await h.el('#edit-mode').events.click();
+  await h.el('#edit-enable').events.click();
+  await h.el('#field-capture').events.click();
+  assert.match(h.el('#context-text').textContent, /CodeMirror view is hidden/);
+  await h.submit();
+  await h.el('#edit-apply').events.click();
+  assert.equal(h.state.ports.length, 0);
+  assert.deepEqual(h.state.overleafEditCalls.map(([action]) => action), ['capture', 'release']);
+  assert.equal(h.state.applied, undefined);
+});
+
+test('Overleaf revalidates after provider negotiation and before forwarding source', async () => {
+  const h = harness(['new']);
+  h.tab.url = 'https://www.overleaf.com/project/fixture';
+  h.el('#provider').value = 'copilot';
+  h.el('#provider').events.change();
+  h.state.overleafSnapshot = {docId: 'fixture', name: 'main.tex', length: 3, anchor: 0, head: 0, text: 'old'};
+  await h.el('#field-capture').events.click();
+  h.state.onConsent = () => { h.state.overleafSnapshot = {...h.state.overleafSnapshot, text: 'new'}; };
+  await h.submit();
+  assert.match(h.el('#status').textContent, /Capture it again/);
+  assert.deepEqual(h.state.ports[0].sent.map(message => message.type), ['select_provider', 'consent']);
+});
+
+test('Overleaf proposals use only the selected text and Apply routes once to the captured document', async () => {
+  const h = harness(['edit']);
+  h.tab.url = 'https://www.overleaf.com/project/fixture';
+  h.state.overleafSnapshot = {docId: 'fixture', name: 'main.tex', length: 20, anchor: 7, head: 13, text: 'chosen'};
+  await h.el('#project-choose').events.click();
+  await h.el('#edit-mode').events.click();
+  await h.el('#edit-enable').events.click();
+  await h.el('#field-capture').events.click();
+  assert.equal(h.state.ports.length, 0);
+  await h.submit();
+  assert.equal(h.state.ports[0].sent[0].page.text, 'chosen');
+  assert.equal(h.el('#edit-original').textContent, 'chosen');
+  assert.match(h.el('#edit-target').textContent, /main\.tex/);
+  assert.deepEqual(h.state.overleafEditCalls.map(([action]) => action), ['capture', 'verify', 'verify']);
+  await h.el('#edit-apply').events.click();
+  await h.el('#edit-apply').events.click();
+  assert.deepEqual(h.state.overleafEditCalls.filter(([action]) => action === 'apply'),
+    [['apply', 'overleaf-document', 'after\n  text']]);
+  assert.equal(h.state.applied, undefined);
+});
+
+test('Overleaf Apply refuses to route a proposal after the tab or project URL changes', async () => {
+  for (const change of [tab => tab.id++, tab => tab.url += '?new']) {
+    const h = harness(['edit']);
+    h.tab.url = 'https://www.overleaf.com/project/fixture';
+    h.state.overleafSnapshot = {docId: 'fixture', name: 'main.tex', length: 20, anchor: 7, head: 13, text: 'chosen'};
+    await h.el('#project-choose').events.click();
+    await h.el('#edit-mode').events.click();
+    await h.el('#edit-enable').events.click();
+    await h.el('#field-capture').events.click();
+    await h.submit();
+    assert.equal(h.el('#edit-review').hidden, false);
+    change(h.tab);
+    await h.el('#edit-apply').events.click();
+    assert.ok(!h.state.overleafEditCalls.some(([action]) => action === 'apply'));
+    assert.equal(h.el('#edit-review').hidden, true);
+  }
+});
+
+test('Colab Ask forwards only the captured notebook selection on the existing session', async () => {
+  const h = harness(['new']);
+  h.tab.url = 'https://colab.research.google.com/drive/fixture';
+  await h.submit();
+  h.state.colabSnapshot = {text: '  code', anchor: 7, head: 13, version: 2};
+  await h.el('#field-capture').events.click();
+  assert.equal(h.el('#context-text').textContent, '  code');
+  await h.submit();
+  assert.equal(h.state.ports.length, 1);
+  assert.deepEqual(h.state.ports[0].sent[1].page, {source: 'field', title: 'Colab code selection',
+    origin: 'https://colab.research.google.com', text: '  code'});
+  assert.deepEqual(h.state.colabCalls, [
+    ['capture', undefined], ['verify', 'notebook-document'], ['verify', 'notebook-document'],
+  ]);
+  h.state.colabSnapshot = {...h.state.colabSnapshot, anchor: 0};
+  await h.submit();
+  assert.equal(h.state.ports[0].sent.length, 2);
+  assert.equal(h.el('#send').disabled, true);
+});
+
+test('Colab capture failures never fall back to textarea in Ask or Field editing', async () => {
+  const h = harness([]);
+  h.tab.url = 'https://colab.research.google.com/drive/fixture';
+  h.state.colabSnapshot = {issue: 'colab_monaco_missing'};
+  await h.el('#field-capture').events.click();
+  assert.match(h.el('#context-text').textContent, /Monaco editor is unavailable/);
+  await h.submit();
+  assert.equal(h.state.ports.length, 0);
+  await h.el('#project-choose').events.click();
+  await h.el('#edit-mode').events.click();
+  await h.el('#edit-enable').events.click();
+  await h.el('#field-capture').events.click();
+  assert.match(h.el('#context-text').textContent, /Monaco editor is unavailable/);
+  assert.deepEqual(h.state.colabCalls.map(([action]) => action), ['capture', 'release', 'captureEdit', 'release']);
+  assert.equal(h.state.ports.length, 0);
+});
+
+test('Colab proposal exposes only the approved context and routes one reviewed replacement to its document', async () => {
+  const h = harness(['edit']);
+  h.tab.url = 'https://colab.research.google.com/drive/fixture';
+  h.state.colabSnapshot = {text: '', anchor: 0, head: 0, version: 1, eol: '\r\n'};
+  await h.el('#project-choose').events.click();
+  await h.el('#edit-mode').events.click();
+  await h.el('#edit-enable').events.click();
+  await h.el('#field-capture').events.click();
+  assert.equal(h.state.ports.length, 0);
+  await h.submit();
+  assert.equal(h.state.ports[0].sent[0].page.text, '');
+  assert.equal(h.el('#edit-original').textContent, '');
+  assert.equal(h.el('#edit-replacement').textContent, 'after\r\n  text');
+  assert.match(h.el('#edit-target').textContent, /Colab code cell/);
+  assert.deepEqual(h.state.colabCalls.map(([action]) => action), ['captureEdit', 'verify', 'verify']);
+  await h.el('#edit-apply').events.click();
+  await h.el('#edit-apply').events.click();
+  assert.deepEqual(h.state.colabCalls.filter(([action]) => action === 'apply'),
+    [['apply', 'notebook-document', 'after\r\n  text']]);
+  assert.equal(h.state.applied, undefined);
+});
+
+test('Colab only shares output after a separate preview and verifies it before Send', async () => {
+  const h = harness(['new']);
+  h.tab.url = 'https://colab.research.google.com/drive/fixture';
+  h.state.colabSnapshot = {text: 'print(7)', anchor: 0, head: 0, version: 1};
+  h.state.colabResults = {output: {state: 'text', text: '7'}};
+  await h.el('#field-capture').events.click();
+  await h.el('#site-context').events.click();
+  assert.equal(h.el('#context-text').textContent, '7');
+  assert.equal(h.state.ports.length, 0);
+  await h.submit();
+  assert.deepEqual(h.state.ports[0].sent[0].page, {source:'field', title:'Colab cell output',
+    origin:'https://colab.research.google.com', text:'7'});
+  h.state.colabResults.output = {state: 'text', text: 'later output'};
+  await h.submit();
+  assert.equal(h.state.ports[0].sent.length, 1);
+});
+
+async function colabRunHarness() {
+  const h = harness([]);
+  h.tab.url = 'https://colab.research.google.com/drive/fixture';
+  h.state.colabSnapshot = {text: 'print', anchor: 0, head: 5, version: 1, eol: '\n'};
+  h.state.colabResults = {prepareRun: {text:'print(7)'}, run: {state:'waiting'},
+    runStatus: {completed:true, state:'text', text:'7'}};
+  await h.el('#project-choose').events.click();
+  await h.el('#edit-mode').events.click();
+  await h.el('#edit-enable').events.click();
+  await h.el('#field-capture').events.click();
+  await h.el('#site-action').events.click();
+  return h;
+}
+
+test('Colab Run once requires review, remains local, and routes one action to the captured document', async () => {
+  const h = await colabRunHarness();
+  assert.equal(h.el('#site-source').textContent, 'print(7)');
+  assert.equal(h.state.ports.length, 0);
+  assert.ok(!h.state.colabCalls.some(([action]) => action === 'run'));
+  const observation = h.el('#site-approve').events.click();
+  await h.el('#site-approve').events.click();
+  await observation;
+  assert.deepEqual(h.state.colabCalls.filter(([action]) => action === 'run'), [['run','notebook-document']]);
+  assert.equal(h.el('#site-result-text').textContent, '7');
+  assert.equal(h.state.ports.length, 0);
+});
+
+test('Colab aborts observation on tab switch, navigation and Stop watching without another Run click', async () => {
+  for (const cancel of [
+    h => h.el('#site-stop').events.click(),
+    h => {h.tab.id++; h.chrome.tabs.onActivated.fire({windowId:1, tabId:h.tab.id});},
+    h => {
+      h.tab.url = 'https://colab.research.google.com/drive/another';
+      h.chrome.tabs.onUpdated.fire(h.tab.id, {status:'loading', url:h.tab.url}, h.tab);
+    },
+  ]) {
+    const h = await colabRunHarness();
+    let started;
+    const clicked = new Promise(resolve => { started = resolve; });
+    h.state.colabResults.run = () => {started(); return {state:'waiting'};};
+    const observation = h.el('#site-approve').events.click();
+    await clicked;
+    cancel(h);
+    await observation;
+    assert.deepEqual(h.state.colabCalls.filter(([action]) => ['run','runStatus'].includes(action)),
+      [['run','notebook-document']]);
+    assert.equal(h.el('#site-result-text').textContent, '');
+  }
+});
+
+test('Colab observation timeout reports an unknown outcome and never retries the run', async () => {
+  const h = await colabRunHarness();
+  let time = 0;
+  h.state.now = () => time;
+  h.state.colabResults.run = () => {time = 61000; return {state:'waiting'};};
+  await h.el('#site-approve').events.click();
+  assert.match(h.el('#site-result-label').textContent, /Timed out/);
+  assert.deepEqual(h.state.colabCalls.filter(([action]) => ['run','runStatus'].includes(action)),
+    [['run','notebook-document']]);
+});
+
+test('Overleaf captures and revalidates diagnostic context without sending source or compiling', async () => {
+  const h = harness(['new']);
+  h.tab.url = 'https://www.overleaf.com/project/fixture';
+  const snapshot = {docId:'fixture', name:'main.tex', length:17, anchor:0, head:0, text:'local source only'};
+  h.state.overleafSnapshot = snapshot;
+  h.state.overleafResults = {diagnostics: {...snapshot,
+    diagnostics:{state:'error', text:'Undefined control sequence'}}};
+  await h.el('#field-capture').events.click();
+  await h.el('#site-context').events.click();
+  assert.equal(h.el('#context-text').textContent, 'Undefined control sequence');
+  assert.equal(h.state.ports.length, 0);
+  await h.submit();
+  assert.deepEqual(h.state.ports[0].sent[0].page, {source:'field', title:'Overleaf compiler diagnostics',
+    origin:'https://www.overleaf.com', text:'Undefined control sequence'});
+  h.state.overleafResults.diagnostics = {...snapshot, diagnostics: {state:'error', text:'changed'}};
+  await h.submit();
+  assert.equal(h.state.ports[0].sent.length, 1);
+  assert.ok(!h.state.overleafEditCalls.some(([action]) => action === 'run'));
+});
+
+test('Overleaf compiles once only after approval and reports the verified result locally', async () => {
+  const h = harness([]);
+  h.tab.url = 'https://www.overleaf.com/project/fixture';
+  h.state.overleafSnapshot = {docId:'fixture', name:'main.tex', length:7, anchor:0, head:0, text:'Preview'};
+  h.state.overleafResults = {prepareRun:{text:'Preview'}, run:{state:'waiting'},
+    runStatus:{completed:true, state:'error', text:'Fresh error'}};
+  await h.el('#project-choose').events.click();
+  await h.el('#edit-mode').events.click();
+  await h.el('#edit-enable').events.click();
+  await h.el('#field-capture').events.click();
+  await h.el('#site-action').events.click();
+  assert.match(h.el('#site-review-label').textContent, /Recompile.*main\.tex/);
+  assert.equal(h.el('#site-source').textContent, 'Preview');
+  assert.ok(!h.state.overleafEditCalls.some(([action]) => action === 'run'));
+  const observing = h.el('#site-approve').events.click();
+  await h.el('#site-approve').events.click();
+  await observing;
+  assert.deepEqual(h.state.overleafEditCalls.filter(([action]) => action === 'run'),
+    [['run', 'overleaf-document', null]]);
+  assert.equal(h.el('#site-result-text').textContent, 'Fresh error');
+  assert.equal(h.state.ports.length, 0);
+});
+
+test('Overleaf result messages do not imply a clean compile from the PDF alone', async () => {
+  for (const [runStatus, expected] of [
+    [{completed:true, state:'pdf_unverified', text:''}, 'Overleaf produced a PDF. Compile status is unverified.'],
+    [{completed:true, state:'error', errorCount:3, text:''}, 'Overleaf reported 3 compile errors.'],
+  ]) {
+    const h = harness([]);
+    h.tab.url = 'https://www.overleaf.com/project/fixture';
+    h.state.overleafSnapshot = {docId:'fixture', name:'main.tex', length:7, anchor:0, head:0, text:'Preview'};
+    h.state.overleafResults = {prepareRun:{text:'Preview'}, run:{state:'waiting'}, runStatus};
+    await h.el('#project-choose').events.click();
+    await h.el('#edit-mode').events.click();
+    await h.el('#edit-enable').events.click();
+    await h.el('#field-capture').events.click();
+    await h.el('#site-action').events.click();
+    await h.el('#site-approve').events.click();
+    assert.equal(h.el('#site-result-label').textContent, expected);
+    assert.equal(h.state.ports.length, 0);
+  }
 });

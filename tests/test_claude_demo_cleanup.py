@@ -11,6 +11,19 @@ import claude_demo
 
 
 class CleanupTests(unittest.TestCase):
+    def test_retry_login_diagnostics_require_authentication_evidence(self):
+        for category, reason, expected in (
+            ('api_http_401', 'unknown', 'login_failed'),
+            ('api_http_403', 'authentication_failed', 'login_failed'),
+            ('api_http_403', 'unknown', 'api_http_403'),
+            ('api_cloud_credential_error', 'cloud_credential_error', 'api_cloud_credential_error'),
+        ):
+            with self.subTest(category=category, reason=reason):
+                error = claude_demo.StreamError('Unsupported system event.')
+                error.category = category
+                error.retry_reason = reason
+                self.assertEqual(claude_demo.failure_category(error, 'turn', b''), expected)
+
     def test_stderr_categories_are_fixed_and_do_not_leak_details(self):
         examples=((b'permission denied synthetic-private','stderr_permission_hint'),
                   (b'EPERM: mkdir /synthetic/private','stderr_other_file_hint'),

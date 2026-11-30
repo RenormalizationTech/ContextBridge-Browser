@@ -25,12 +25,12 @@ def question_input(message):
     page = message.get("page")
     if not isinstance(question, str) or not question.strip() or len(question) > 4000:
         raise SessionError("Enter a question of up to 4,000 characters.")
-    if not isinstance(page, dict) or page.get("source") not in ("selection", "page"):
+    if not isinstance(page, dict) or page.get("source") not in ("selection", "page", "field"):
         raise SessionError("A browser page or selection is required.")
     for field, limit in (("text", 24000), ("title", 300), ("origin", 2048)):
         if not isinstance(page.get(field), str) or len(page[field]) > limit:
             raise SessionError("Invalid browser context.")
-    if not page["text"].strip():
+    if page["source"] != "field" and not page["text"].strip():
         raise SessionError("The current page has no readable text.")
     payload = {
         "question": question,

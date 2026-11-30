@@ -22,7 +22,57 @@
       <span id="context-text">Checking the current tab…</span>
       <span id="local-access" hidden>Antigravity’s tools may read local files.</span>
     </div>
-    <label for="question">Ask about this page</label>
+    <div class="project-actions">
+      <button id="field-capture" type="button">Capture focused field</button>
+      <button id="form-capture" type="button" hidden>Capture focused form</button>
+      <button id="field-clear" type="button" hidden>Use page context</button>
+      <button id="site-context" type="button" hidden>Capture cell output</button>
+      <button id="site-action" type="button" hidden>Review cell run</button>
+      <button id="edit-mode" type="button" aria-pressed="false">Field editing</button>
+    </div>
+    <section id="edit-consent" hidden aria-labelledby="edit-consent-text">
+      <p id="edit-consent-text" class="note"></p>
+      <button id="edit-enable" type="button">Enable field editing</button>
+    </section>
+    <section id="form-workflow" hidden aria-label="Fill a form">
+      <label for="form-facts">Facts to share (one Label: value per line)</label>
+      <textarea id="form-facts" rows="4" maxlength="24000" spellcheck="false"></textarea>
+      <div class="project-actions">
+        <button id="form-preview" type="button">Preview questions and facts</button>
+        <button id="form-match" type="button" hidden>Send for matching</button>
+      </div>
+      <section id="form-review" hidden aria-label="Review form answers">
+        <p id="form-destination"></p>
+        <div id="form-rows"></div>
+        <div class="project-actions">
+          <button id="form-discard" type="button">Discard answers</button>
+          <button id="form-apply" type="button">Apply selected answers once</button>
+        </div>
+      </section>
+    </section>
+    <section id="edit-review" hidden aria-label="Review proposed edit">
+      <p id="edit-target"></p>
+      <div class="edit-text"><strong>Original</strong><pre id="edit-original"></pre></div>
+      <div class="edit-text"><strong>Proposed replacement</strong><pre id="edit-replacement"></pre></div>
+      <div class="project-actions">
+        <button id="edit-discard" type="button">Discard</button>
+        <button id="edit-apply" type="button">Apply once</button>
+      </div>
+    </section>
+    <section id="site-review" hidden aria-label="Approve site action">
+      <p id="site-review-label"></p>
+      <div class="edit-text"><strong id="site-source-label">Full cell source</strong><pre id="site-source"></pre></div>
+      <div class="project-actions">
+        <button id="site-discard" type="button">Discard</button>
+        <button id="site-approve" type="button">Run once</button>
+      </div>
+    </section>
+    <section id="site-result" hidden aria-label="Site action result">
+      <p id="site-result-label" role="status"></p>
+      <div class="edit-text"><pre id="site-result-text"></pre></div>
+      <button id="site-stop" type="button" hidden>Stop watching</button>
+    </section>
+    <label id="question-label" for="question">Ask about this page</label>
     <textarea id="question" rows="3" maxlength="4000" required aria-describedby="shortcuts" placeholder="What would you like to know?"></textarea>
     <div id="project-controls" hidden>
       <div class="project-actions">

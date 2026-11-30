@@ -17,6 +17,10 @@ class ACPError(Exception):
     pass
 
 
+class ACPLoginError(ACPError):
+    """A correlated ACP reply explicitly requires authentication."""
+
+
 def serialized(method):
     @functools.wraps(method)
     def wrapped(self, *args, **kwargs):
@@ -173,6 +177,11 @@ class Client:
         request = self.pending[1]
         self.pending = None
         if "error" in message:
+            error = message["error"]
+            if ("result" not in message and type(message["id"]) is int
+                    and isinstance(error, dict) and type(error.get("code")) is int
+                    and self._login_failed(error)):
+                raise ACPLoginError("ACP request failed.")
             raise ACPError("ACP request failed.")
         result = message.get("result")
         if not isinstance(result, dict):
@@ -192,6 +201,10 @@ class Client:
                 raise ACPError("Invalid ACP stop reason.")
             return ("done", reason)
         return (request, None)
+
+    def _login_failed(self, error):
+        # ACP reserves -32000 for AuthRequired.
+        return error["code"] == -32000
 
     @serialized
     def close(self):

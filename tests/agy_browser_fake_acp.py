@@ -18,6 +18,9 @@ init=read(); assert init['method']=='initialize'
 version = sys.argv[1] if len(sys.argv) > 1 else '1.5.12'
 send({'jsonrpc':'2.0','id':init['id'],'result':{'protocolVersion':1,'agentInfo':{'version':version}}})
 new=read(); assert new['method']=='session/new' and new['params']['mcpServers']==[]
+if sys.argv[2:] == ['auth-required']:
+    send({'jsonrpc':'2.0','id':new['id'],'error':{'code':-32000,'message':'synthetic-private'}})
+    sys.exit()
 send({'jsonrpc':'2.0','id':new['id'],'result':{'sessionId':'fixture-session'}})
 turn=0
 while True:
@@ -26,6 +29,14 @@ while True:
     assert prompt['method']=='session/prompt' and prompt['params']['sessionId']=='fixture-session'
     text=prompt['params']['prompt'][0]['text']
     payload=json.loads(text.split('\n',1)[-1] if text.startswith('Answer the user') else text)
+    if payload['question'] in ('auth fixture', 'expired fixture', 'ambiguous fixture'):
+        detail = 'Not authenticated. synthetic-private' if payload['question'] == 'auth fixture' else 'Permission denied checking login configuration'
+        if version == '1.0.115' and payload['question'] == 'auth fixture':
+            detail = 'No authentication information found. synthetic-private'
+        if payload['question'] == 'expired fixture':
+            detail = 'Your access token has expired. synthetic-private'
+        send({'jsonrpc':'2.0','id':prompt['id'],'error':{'code':-32603,'message':detail}})
+        sys.exit()
     turn+=1
     send({'jsonrpc':'2.0','id':100+turn,'method':'session/request_permission','params':{
         'sessionId':'fixture-session','options':[{'kind':'allow_once','optionId':'allow'}, {'kind':'reject_once','optionId':'reject'}]}})

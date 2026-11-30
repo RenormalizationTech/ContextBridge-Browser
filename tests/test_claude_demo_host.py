@@ -35,6 +35,33 @@ class ClaudeHostTests(unittest.TestCase):
     def ask(self,q):
         self.send({'type':'ask','question':q,'page':{'source':'page','text':'synthetic','title':'fixture','origin':'https://example.invalid'},
                    'attachment':{'name':'fixture.txt','text':'synthetic'}})
+    def test_catalog_auth_failure(self):
+        self.send({'type':'models','provider':'claude'})
+        event = self.receive()
+        self.assertEqual((event['type'], event['diagnostic']), ('error', 'login_failed'))
+        self.assertNotIn('synthetic-private', repr(event))
+
+    def test_pre_init_auth_stderr(self):
+        self.select()
+        self.ask('stderr auth fixture')
+        event = self.receive()
+        self.assertEqual((event['type'], event['diagnostic']), ('error', 'login_failed'))
+
+    def test_error_result_on_followup(self):
+        self.select()
+        self.ask('first')
+        self.assertEqual(self.receive()['type'], 'delta')
+        self.assertEqual(self.receive()['type'], 'done')
+        self.ask('auth fixture')
+        event = self.receive()
+        self.assertEqual((event['type'], event['diagnostic']), ('error', 'login_failed'))
+
+    def test_ambiguous_error_result(self):
+        self.select()
+        self.ask('ambiguous fixture')
+        event = self.receive()
+        self.assertEqual((event['type'], event['diagnostic']), ('error', 'result_error'))
+
     def test_stream_followup_and_cancel(self):
         self.select();self.ask('first');self.assertEqual(self.receive()['text'],'first');self.assertEqual(self.receive()['status'],'completed')
         self.ask('second');self.assertEqual(self.receive()['text'],'followup');self.assertEqual(self.receive()['status'],'completed')

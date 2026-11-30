@@ -1,3 +1,5 @@
+import { providerError } from "./provider-errors.js";
+
 const model = document.querySelector("#model");
 const effort = document.querySelector("#effort");
 const status = document.querySelector("#model-status");
@@ -80,7 +82,10 @@ export function loadModels(host) {
     try {
       const response = await chrome.runtime.sendNativeMessage(host, request);
       if (requestId !== revision) return;
-      if (response.type !== "models" || !response.models?.length) throw new Error();
+      if (response.type !== "models" || !response.models?.length) {
+        status.textContent = providerError(name, response.diagnostic) || "CLI choices unavailable. Reopen settings to retry.";
+        return;
+      }
       const fallback = response.models.find(option => option.id === response.defaultModel);
       catalog = response;
       const saved = name === "codex" ? savedSettings() : { model: selected, effort: selectedEffort };

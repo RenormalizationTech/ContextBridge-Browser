@@ -15,5 +15,5 @@ def launch(_path,scratch):
         stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True,bufsize=0)
 claude_demo.launch=launch
 sys.argv=['host.py','--codex','/unused','--auth-file','/unused','--extension-id','fixture',
-          '--claude','/fake/claude','chrome-extension://fixture/']
+          '--claude',sys.executable,'chrome-extension://fixture/']
 sys.exit(host.main())

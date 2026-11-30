@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Fixture title must not enter a field request</title>
+<p id="neighbor">Neighbor text must not enter a field request</p>
+<button id="ordinary-button">Ordinary button words</button>
+<label for="field">Project description</label>
+<textarea id="field" autocomplete="organization">first line
+  selected line
+last line</textarea>
+<label for="single">Display name</label><input id="single" autocomplete="name" value="name fixture">
+<input id="password" type="password" value="private password fixture">
+<input id="otp" autocomplete="one-time-code" value="private code fixture">
+<textarea id="empty"></textarea>
+<textarea id="readonly" readonly>read only</textarea>
+<div id="editable" contenteditable="plaintext-only" aria-label="Editable note" style="white-space:pre-wrap">plain
+editable</div>
+<div id="rich" contenteditable="true"><b>Rich editor</b></div>
+<div id="private" data-private contenteditable="true">private editable fixture</div>
+<p id="mirror"></p>
+<script>
+document.addEventListener("input", event => {
+  if (event.target.id !== "field") return;
+  const field = event.target;
+  window.fixtureInputCount = (window.fixtureInputCount ?? 0) + 1;
+  queueMicrotask(() => {
+    document.querySelector("#mirror").textContent = field.value;
+    if (window.fixtureRevert) field.value = "Site reset the field";
+  });
+});
+document.querySelector("#field").addEventListener("blur", () => {
+  document.body.classList.toggle("blurred");
+});
+</script>

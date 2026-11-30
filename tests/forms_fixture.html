@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Synthetic workshop signup</title>
+  <style>
+    body { margin: 0; padding: 32px 20px; background: #f1edf8; color: #252035; font: 16px/1.5 system-ui, sans-serif; }
+    form { margin: auto; max-width: 620px; }
+    header, section, fieldset { box-sizing: border-box; margin: 0 0 14px; padding: 20px; border: 1px solid #dfd7ea; border-radius: 10px; background: white; }
+    header { border-top: 7px solid #63418b; }
+    h1, p { margin: 0 0 8px; }
+    label, legend { font-weight: 600; }
+    input:not([type=radio]), textarea, select { display: block; width: 100%; max-width: 420px; box-sizing: border-box; padding: 7px; margin-top: 12px; font: inherit; }
+    button { padding: 8px 17px; border: 0; border-radius: 6px; background: #63418b; color: white; font: inherit; }
+  </style>
+</head>
+<body>
+  <form id="workshop" method="post" action="/unexpected-submit">
+    <header>
+      <h1>Synthetic workshop signup</h1>
+      <p>Use fictional information for this local fixture.</p>
+    </header>
+    <section>
+      <label for="display-name">What name should appear on your badge?</label>
+      <input id="display-name" type="text" autocomplete="name" value="Badge draft" required>
+    </section>
+    <section>
+      <label for="organisation">Which organisation are you representing?</label>
+      <input id="organisation" type="text" autocomplete="organization" required>
+    </section>
+    <section>
+      <label for="goals">What would you like to learn at the workshop?</label>
+      <textarea id="goals" rows="3" required>I would like to learn one new skill.</textarea>
+    </section>
+    <section>
+      <label for="email">Where should we send the reminder?</label>
+      <input id="email" type="email" value="fixture@example.invalid" required>
+    </section>
+    <fieldset>
+      <legend>Which session works for you?</legend>
+      <label><input id="morning" type="radio" name="session" value="morning" checked> Morning</label>
+      <label><input id="afternoon" type="radio" name="session" value="afternoon"> Afternoon</label>
+    </fieldset>
+    <section>
+      <label for="format">Which format would you prefer?</label>
+      <select id="format"><option>Online</option><option value="1">In person</option></select>
+    </section>
+    <input type="hidden" value="hidden-secret-fixture">
+    <section hidden>
+      <label>Hidden question fixture <input type="text" value="hidden draft"></label>
+    </section>
+    <section>
+      <label>Password question fixture <input type="password" value="password draft"></label>
+      <label data-private>Private question fixture <input type="text" value="private draft"></label>
+      <label>I certify these statements <input type="text" value=""></label>
+      <label>Which verification method?
+        <select><option>None</option><option>credit_card</option><option>security-code</option></select>
+      </label>
+    </section>
+    <button type="submit">Submit</button>
+  </form>
+  <form id="another-form">
+    <fieldset>
+      <legend>Unrelated form question</legend>
+      <label><input id="other-morning" name="session" type="radio" checked> Morning</label>
+      <label><input id="other-afternoon" name="session" type="radio"> Afternoon</label>
+    </fieldset>
+  </form>
+  <script>
+    const form = document.querySelector('#workshop');
+    window.fixtureEvents = {writes: [], submissionAttempts: 0};
+    form.addEventListener('input', event => {
+      window.fixtureEvents.writes.push([event.target.id, event.target.value]);
+    });
+    form.addEventListener('submit', event => {
+      window.fixtureEvents.submissionAttempts++;
+      event.preventDefault();
+    });
+    for (let i = 0; i < 31; i++) {
+      document.querySelector('#format').add(new Option('Fixture choice ' + i));
+    }
+  </script>
+</body>
+</html>
