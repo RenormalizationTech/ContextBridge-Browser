@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
-export async function verifyForms({js, ui, text, shown, click, status, logs, capture, submit, propose,
-  enableEditing, submissionRequests}) {
+export async function verifyForms({js, ui, text, shown, click, status, logs, capture, submit, suggest, propose,
+  submissionRequests}) {
   const badgeQuestion = 'What name should appear on your badge?';
   const organisationQuestion = 'Which organisation are you representing?';
   const goalsQuestion = 'What would you like to learn at the workshop?';
@@ -45,9 +45,8 @@ export async function verifyForms({js, ui, text, shown, click, status, logs, cap
   assert.equal((await logs()).length, beforeUnsupported);
   assert.deepEqual(await writes(), []);
 
-  await enableEditing('Codex');
   await capture('display-name');
-  await submit('Complete all form questions in one proposal.');
+  await suggest('Complete all form questions in one proposal.');
   await status(/provider did not return a supported replacement/i);
   assert.equal(await shown('#edit-review'), false);
   assert.deepEqual(await writes(), []);
@@ -120,8 +119,7 @@ export async function verifyForms({js, ui, text, shown, click, status, logs, cap
   assert.equal(submissionRequests(), 0);
 }
 
-export async function verifyLiveForms({js, ui, text, shown, click, status, capture, submit,
-  enableEditing, submissionRequests}) {
+export async function verifyLiveForms({js, ui, text, shown, click, status, capture, suggest, submissionRequests}) {
   const value = id => js(`document.getElementById(${JSON.stringify(id)}).value`);
   const fields = [
     ['display-name', 'Badge draft', 'Morgan Fixture'],
@@ -133,13 +131,12 @@ export async function verifyLiveForms({js, ui, text, shown, click, status, captu
   try {
     await ui(`const select = document.querySelector('#provider');
       select.value = 'claude'; select.dispatchEvent(new Event('change'))`);
-    await enableEditing('Claude Code');
     for (const [id, original, replacement] of fields) {
       current = id + ' capture';
       await capture(id);
       assert.equal(await text('#context-text'), original);
       current = id + ' proposal';
-      await submit('Use only this fictional fixture profile. Set the replacement to exactly this JSON-encoded string: ' +
+      await suggest('Use only this fictional fixture profile. Set the replacement to exactly this JSON-encoded string: ' +
         JSON.stringify(replacement) + '. Preserve the text and decode any JSON escapes into the replacement value.');
       await status(/Review the exact replacement|did not return a supported replacement|could not|sign.in|log.in|Helper:|timed out|unsupported|disconnected/i, 90000);
       assert.equal(await shown('#edit-review'), true, await text('#status'));
@@ -163,7 +160,7 @@ export async function verifyLiveForms({js, ui, text, shown, click, status, captu
   }
 }
 
-export async function verifyBatchForms({js, ui, text, shown, click, status, logs, focus, wait, enableEditing,
+export async function verifyBatchForms({js, ui, text, shown, click, status, logs, focus, wait,
   submissionRequests}, live) {
   const facts = {
     'Badge name': 'Morgan Fixture',
@@ -238,7 +235,6 @@ export async function verifyBatchForms({js, ui, text, shown, click, status, logs
 
   if (live) await ui(`const select = document.querySelector('#provider');
     select.value = 'claude'; select.dispatchEvent(new Event('change'))`);
-  await enableEditing(live ? 'Claude Code' : 'Codex');
   try {
     await review();
     const selected = await ui(`Array.from(document.querySelectorAll('#form-rows fieldset'), row => {

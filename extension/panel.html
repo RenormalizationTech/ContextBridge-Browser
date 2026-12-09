@@ -19,22 +19,19 @@
     <p id="status" role="status"></p>
     <div id="context" role="status" aria-atomic="true">
       <strong id="context-source">Page context</strong>
+      <button id="context-expand" type="button" aria-controls="context-text" aria-expanded="true" hidden>Hide captured text</button>
       <span id="context-text">Checking the current tab…</span>
       <span id="local-access" hidden>Antigravity’s tools may read local files.</span>
     </div>
     <div class="project-actions">
-      <button id="field-capture" type="button">Capture focused field</button>
-      <button id="form-capture" type="button" hidden>Capture focused form</button>
-      <button id="field-clear" type="button" hidden>Use page context</button>
+      <button id="field-capture" type="button">Capture field</button>
+      <button id="form-capture" type="button">Fill form</button>
+      <button id="field-clear" type="button" hidden>Back to page</button>
       <button id="site-context" type="button" hidden>Capture cell output</button>
       <button id="site-action" type="button" hidden>Review cell run</button>
-      <button id="edit-mode" type="button" aria-pressed="false">Field editing</button>
     </div>
-    <section id="edit-consent" hidden aria-labelledby="edit-consent-text">
-      <p id="edit-consent-text" class="note"></p>
-      <button id="edit-enable" type="button">Enable field editing</button>
-    </section>
     <section id="form-workflow" hidden aria-label="Fill a form">
+      <p class="note">Use facts you supply to suggest answers for multiple questions. Review the answers before filling the form.</p>
       <label for="form-facts">Facts to share (one Label: value per line)</label>
       <textarea id="form-facts" rows="4" maxlength="24000" spellcheck="false"></textarea>
       <div class="project-actions">
@@ -57,6 +54,7 @@
       <div class="project-actions">
         <button id="edit-discard" type="button">Discard</button>
         <button id="edit-apply" type="button">Apply once</button>
+        <button id="edit-copy" type="button" hidden>Copy suggestion</button>
       </div>
     </section>
     <section id="site-review" hidden aria-label="Approve site action">
@@ -74,14 +72,17 @@
     </section>
     <label id="question-label" for="question">Ask about this page</label>
     <textarea id="question" rows="3" maxlength="4000" required aria-describedby="shortcuts" placeholder="What would you like to know?"></textarea>
+    <div id="file-controls">
+      <button id="project-file" type="button" aria-describedby="attachment-hint">Attach file</button>
+      <p id="attachment-hint" class="note">Share one text file, up to 16 KiB, with the selected agent.</p>
+      <div id="attachment-info" hidden><span id="attachment-name"></span> <button id="attachment-remove" type="button">Remove</button></div>
+    </div>
     <div id="project-controls" hidden>
       <div class="project-actions">
         <button id="project-choose" type="button">Choose project folder</button>
-        <button id="project-file" type="button" hidden aria-label="Add a project file">@file</button>
         <button id="project-clear" type="button" hidden>Leave project</button>
       </div>
       <p id="project-status" class="note" role="status" hidden></p>
-      <div id="attachment-info" hidden><span id="attachment-name"></span> <button id="attachment-remove" type="button">Remove</button></div>
     </div>
     <details id="model-settings">
       <summary>Model &amp; effort</summary>
@@ -96,6 +97,7 @@
       <span id="shortcuts">Enter to send · Shift+Enter for a new line</span>
       <button type="button" id="cancel" hidden>Cancel</button>
       <button type="submit" id="send" title="Send your question and current context to the selected agent" aria-keyshortcuts="Enter Meta+Enter Control+Enter">Send</button>
+      <button type="submit" id="suggest-edit" hidden>Suggest edit</button>
     </div>
   </form>
 </body>

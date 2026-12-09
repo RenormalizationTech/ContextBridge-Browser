@@ -10,6 +10,9 @@ import {parseArgs} from 'node:util';
 import {setTimeout as delay} from 'node:timers/promises';
 import {verifyBatchForms, verifyForms, verifyLiveForms} from './forms_browser_case.mjs';
 
+const fieldSource = await readFile(new URL('../extension/field.js', import.meta.url), 'utf8');
+const { fieldOperation } = await import(`data:text/javascript;base64,${Buffer.from(fieldSource).toString('base64')}`);
+
 const repo = resolve(import.meta.dirname, '..');
 const {values, positionals} = parseArgs({
   options: {'live-claude': {type: 'string'}, forms: {type: 'boolean'}, 'batch-forms': {type: 'boolean'}}, allowPositionals: true,
@@ -197,36 +200,21 @@ try {
     await click('#field-capture');
     await wait(() => ui('!document.querySelector("#field-capture").disabled'), 'field capture');
   };
-  const submit = async instruction => {
+  const submit = async (instruction, control = '#send') => {
     await ui(`document.querySelector('#question').value = ${JSON.stringify(instruction)}`);
-    await click('#send');
+    await click(control);
   };
+  const suggest = instruction => submit(instruction, '#suggest-edit');
   const propose = async (instruction = 'rewrite') => {
-    await submit(instruction);
+    await suggest(instruction);
     await wait(() => shown('#edit-review'), 'edit review');
   };
-  async function enableEditing(label) {
-    // The folder picker is stubbed to keep operating-system files out of the fixture.
-    await ui(`window.showDirectoryPicker = async options => {
-      if (options.mode !== 'read') throw new Error('Expected read-only folder picker');
-      return {name:'Fixture Project'};
-    }`);
-    await click('#project-choose');
-    await status(/Project folder selected/);
-    await click('#edit-mode');
-    await wait(() => shown('#edit-consent'), 'project consent');
-    const consent = await text('#edit-consent-text');
-    assert.match(consent, /Fixture Project.*127\.0\.0\.1/);
-    assert.ok(consent.includes('with ' + label + '?'));
-    await click('#edit-enable');
-    await status(/enabled/);
-  }
   const value = () => js('document.querySelector("#field").value');
   const original = 'first line\n  selected line\nlast line';
   const replacement = 'replacement\n  second line';
   await wait(async () => await text('#context-source') === 'Page text', 'page preview');
   if (forms) {
-    const fixtureUI = {js, ui, text, shown, click, status, logs, focus, wait, capture, submit, propose, enableEditing,
+    const fixtureUI = {js, ui, text, shown, click, status, logs, focus, wait, capture, submit, suggest, propose,
       submissionRequests: () => submissionRequests};
     if (batch) {
       await verifyBatchForms(fixtureUI, Boolean(liveClaude));
@@ -241,10 +229,9 @@ try {
   } else if (liveClaude) {
     await ui(`const selector = document.querySelector('#provider');
       selector.value = 'claude'; selector.dispatchEvent(new Event('change'))`);
-    await enableEditing('Claude Code');
     await capture('field', [13, 26]);
     const marker = 'SYNTHETICFIELD473';
-    await submit(`Set replacement to the alphanumeric string "${marker}" exactly. Do not add whitespace or punctuation.`);
+    await suggest(`Set replacement to the alphanumeric string "${marker}" exactly. Do not add whitespace or punctuation.`);
     await status(/Review the exact replacement|did not return a supported replacement|could not start|sign in|log in|CLI could not|Helper:/i, 120000);
     assert.equal(await shown('#edit-review'), true, await text('#status'));
     assert.equal(await text('#edit-original'), 'selected line');
@@ -285,7 +272,7 @@ try {
 
     for (const id of ['password', 'otp', 'rich', 'private', 'readonly']) {
       await capture(id);
-      assert.match(await text('#context-text'), /supported text input/);
+      assert.match(await text('#context-text'), id === 'rich' ? /Select text you wrote/ : /supported text input/);
       assert.equal(await ui('document.querySelector("#send").disabled'), true);
       await ui('document.querySelector("#composer").dispatchEvent(new Event("submit", {cancelable:true}))');
     }
@@ -331,11 +318,11 @@ try {
     assert.equal(asks.at(-1).page.text, pageAsk.page.text);
     assert.deepEqual(asks.map(ask => ask.turn), [1, 2, 3, 4, 5]);
 
-    await enableEditing("Codex");
-
     await capture('field', [13, 26]);
     await propose();
-    assert.match(await text('#edit-target'), /127\.0\.0\.1.*Project description/);
+    assert.match(await text('#edit-target'), /Codex.*Project description.*127\.0\.0\.1/);
+    assert.equal(await shown('#context-text'), false);
+    assert.equal(await transcriptSize(), 10);
     assert.equal(await text('#edit-original'), 'selected line');
     assert.equal(await text('#edit-replacement'), replacement);
     assert.equal(await value(), original);
@@ -401,7 +388,7 @@ try {
     assert.equal(await value(), applied);
 
     await capture('field');
-    await submit('invalid');
+    await suggest('invalid');
     await status(/did not return a supported replacement/);
     assert.equal(await shown('#edit-review'), false);
     assert.equal(await value(), applied);
@@ -442,7 +429,7 @@ try {
 
     await capture('field');
     const beforeDelayed = (await logs()).length;
-    await submit('delayed');
+    await suggest('delayed');
     await wait(async () => (await logs()).length > beforeDelayed, 'provider received delayed request');
     await click('#reset');
     await delay(1100);
@@ -464,7 +451,6 @@ try {
     });
     assert.equal(await js('document.querySelector("#single").value'), 'name fixture');
 
-    await enableEditing('Claude Code');
     await capture('field');
     await propose();
     const other = await call('Target.createTarget', {url: url + '?other-tab'});
@@ -472,10 +458,36 @@ try {
     await call('Target.activateTarget', {targetId: other.targetId});
     await wait(() => evaluate(otherPage, '!!document.querySelector("#field")'), 'other tab loaded');
     await wait(async () => !await shown('#edit-review'), 'tab switch clears review');
-    assert.equal(await shown('#project-status'), false);
     await ui('document.querySelector("#edit-apply").click()');
     assert.equal(await value(), original);
     assert.equal(await evaluate(otherPage, 'document.querySelector("#field").value'), original);
+    await call('Target.activateTarget', {targetId});
+    await capture('legacy-editable');
+    await propose();
+    assert.equal(await shown('#edit-apply'), true);
+    await click('#edit-apply');
+    await status(/Applied/);
+    assert.equal(await js('document.querySelector("#legacy-editable").textContent'), replacement);
+
+    await focus('rich');
+    await js('getSelection().selectAllChildren(document.querySelector("#rich b"))');
+    await click('#field-capture');
+    await wait(async () => await text('#context-text') === 'Rich editor', 'selected rich editor text');
+    const beforeRichAsk = await transcriptSize();
+    await submit('Explain the selected rich text');
+    await status(/Answer complete/);
+    assert.deepEqual((await logs()).at(-1).page, {
+      source:'field', title:'Rich editor selection', origin:new URL(url).origin, text:'Rich editor',
+    });
+    await propose();
+    assert.equal(await shown('#edit-copy'), true);
+    assert.equal(await shown('#edit-apply'), false);
+    await ui('document.querySelector("#edit-apply").click()');
+    assert.equal(await js('document.querySelector("#rich").innerHTML'), '<b>Rich editor</b>');
+    await click('#field-clear');
+    assert.equal(await transcriptSize(), beforeRichAsk + 2);
+    await verifyRichEditorDOM(js);
+    await verifyOutlookAndGenericDOM(js);
     console.log(`${product}: field Ask and reviewed editing passed on the synthetic page and native host.`);
   }
 } catch (error) {
@@ -491,9 +503,201 @@ try {
   }
   throw error;
 } finally {
-  await call('Browser.close').catch(() => browser.kill());
-  await Promise.race([exited, delay(4000)]);
-  if (browser.exitCode === null && browser.signalCode === null && browser.pid) browser.kill();
-  server.close();
+  const running = () => browser.pid && browser.exitCode === null && browser.signalCode === null;
+  if (running()) {
+    await Promise.race([exited, call('Browser.close').catch(() => {})]);
+    await Promise.race([exited, delay(4000, undefined, {ref:false})]);
+    if (running()) {
+      browser.kill('SIGKILL');
+      await exited;
+    }
+  }
+  for (const complete of pending.values()) complete({error:{message:'Browser closed'}});
+  for (const stream of browser.stdio) stream?.destroy();
+  await new Promise(resolve => {
+    server.close(resolve);
+    server.closeAllConnections();
+  });
   await rm(root, {recursive: true, force: true});
+}
+
+async function verifyRichEditorDOM(evaluate) {
+  const origin = 'https://mail.google.com';
+  const pathname = '/mail/u/0/';
+  const href = origin + pathname + '#inbox/fixture';
+  // Exercise browser DOM and ranges without visiting Gmail or using an account.
+  const result = await evaluate(`(() => {
+    const operation = (location => (${fieldOperation.toString()}))(${JSON.stringify({origin, pathname, href, protocol:'https:'})});
+    const host = document.createElement('section');
+    host.innerHTML = '<p>recipient@example.invalid</p>' +
+      '<div id="fixture-reply" contenteditable="true" role="textbox" g_editable="true">' +
+      '<div>Hello <b>colleague</b></div><div><br></div><div>Second line</div>' +
+      '<div class="gmail_signature">private signature</div>' +
+      '<div class="gmail_quote"><blockquote>old thread</blockquote></div></div>' +
+      '<div id="fixture-other" contenteditable="true" role="textbox" g_editable="true">Other draft</div>';
+    document.body.append(host);
+    const editor = host.querySelector('#fixture-reply');
+    const other = host.querySelector('#fixture-other');
+    const active = getSelection();
+    const first = editor.firstChild.firstChild;
+    const quote = editor.querySelector('blockquote').firstChild;
+    const select = (start, from, end = start, to = from) => {
+      const range = document.createRange();
+      range.setStart(start, from);
+      range.setEnd(end, to);
+      active.removeAllRanges();
+      active.addRange(range);
+    };
+    const capture = token => operation('capture', token, ${JSON.stringify(href)});
+    const verify = token => operation('verify', token, ${JSON.stringify(href)});
+    editor.focus();
+    select(first, 0);
+    const full = capture('full');
+    editor.classList.toggle('blur-style');
+    host.style.outline = 'none';
+    const verified = verify('full');
+    host.style.visibility = 'hidden';
+    const hidden = verify('full');
+    host.style.visibility = '';
+    editor.focus();
+    select(first, 1, editor.querySelector('b').firstChild, 4);
+    const selected = capture('selection');
+    other.focus();
+    const switched = verify('selection');
+    editor.focus();
+    select(first, 0, quote, 2);
+    const crosses = capture('crosses');
+    const wrapper = document.createElement('div');
+    editor.append(wrapper);
+    wrapper.append(editor.querySelector('.gmail_quote'), document.createTextNode('Quote sibling'));
+    editor.querySelector('.gmail_signature').remove();
+    select(first, 0, wrapper.lastChild, 2);
+    const wrapped = capture('wrapped');
+    select(first, 0, first, 5);
+    const beforeWrapped = capture('beforeWrapped');
+    select(first, 0, first, 5);
+    capture('changed');
+    first.data = 'changed';
+    first.data = 'Hello ';
+    const changed = verify('changed');
+    editor.replaceChildren(document.createElement('br'), editor.querySelector('.gmail_quote'));
+    select(editor, 0);
+    const empty = capture('empty');
+    operation('release', 'empty', ${JSON.stringify(href)});
+    host.remove();
+    return { full, verified, hidden, selected, switched, crosses, wrapped, beforeWrapped, changed, empty };
+  })()`);
+  assert.deepEqual(result.full, {kind:'Rich editor', rich:true, selected:false, text:'Hello colleague\n\nSecond line', multiline:true});
+  assert.deepEqual(result.verified, {ok:true});
+  assert.match(result.hidden.error, /changed/);
+  assert.equal(result.selected.text, 'ello coll');
+  assert.match(result.switched.error, /changed/);
+  assert.match(result.crosses.error, /outside quoted history/);
+  assert.match(result.wrapped.error, /outside quoted history/);
+  assert.equal(result.beforeWrapped.text, 'Hello');
+  assert.match(result.changed.error, /changed/);
+  assert.equal(result.empty.text, '');
+}
+
+async function verifyOutlookAndGenericDOM(evaluate) {
+  const result = await evaluate(`(() => {
+    const runAt = origin => {
+      const location = { origin, href: origin + '/mail/inbox', protocol: 'https:' };
+      const operation = (${fieldOperation.toString()});
+      return (action, token, replacement) => operation(action, token, location.href, replacement);
+    };
+    const outlook = runAt('https://outlook.office.com');
+    const generic = runAt('https://fixture.example');
+    const host = document.createElement('section');
+    host.innerHTML = '<div>External recipient</div>' +
+      '<div contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message body, press Alt+F10 to exit">' +
+      '<div>Authored <b>reply</b></div><hr><div id="divRplyFwdMsg">Forward header</div>' +
+      '<div>Quote outside the divider</div></div>' +
+      '<div contenteditable="true"><p>Hello <em>world</em></p><blockquote>Untrusted history</blockquote></div>' +
+      '<div contenteditable="true" aria-label="Recipients"><b>Private address</b></div>' +
+      '<div contenteditable="true"><div contenteditable="true" tabindex="0">Nested editor</div></div>' +
+      '<div contenteditable="true" aria-readonly="true"><b>Read only</b></div>';
+    document.body.append(host);
+    const [, composer, editor, recipient, outer, readonly] = host.children;
+    const setRange = (target, from, start, to = from, end = start) => {
+      target.focus();
+      const selection = getSelection();
+      selection.setBaseAndExtent(from, start, to, end);
+    };
+    const authored = composer.firstChild.firstChild;
+    const quoted = composer.lastChild.firstChild;
+    setRange(composer, authored, 0);
+    const full = outlook('capture', 'outlook');
+    const apply = outlook('apply', 'outlook', 'should never write');
+    const afterApply = composer.firstChild.textContent;
+    setRange(composer, authored, 0, quoted, 5);
+    const crosses = outlook('capture', 'crosses');
+    setRange(composer, quoted, 0, quoted, 5);
+    const tail = outlook('capture', 'tail');
+    composer.querySelector('#divRplyFwdMsg').id = 'appendonsend';
+    setRange(composer, authored, 0);
+    const appended = outlook('capture', 'append');
+    const wrap = document.createElement('section');
+    wrap.append(composer.querySelector('hr'), composer.querySelector('#appendonsend'), composer.lastChild);
+    composer.append(wrap);
+    setRange(composer, authored, 0, quoted, 5);
+    const wrapped = outlook('capture', 'wrapped');
+    setRange(composer, authored, 0, authored, 8);
+    const beforeWrapped = outlook('capture', 'beforeWrapped');
+    composer.replaceChildren(document.createElement('br'), composer.querySelector('#appendonsend'), quoted.parentElement);
+    setRange(composer, composer, 0);
+    const empty = outlook('capture', 'empty');
+    outlook('release', 'empty');
+
+    const hello = editor.firstChild.firstChild;
+    setRange(editor, hello, 0);
+    const ambiguous = generic('capture', 'unknown');
+    setRange(editor, hello, 0, editor.querySelector('em').firstChild, 5);
+    const selected = generic('capture', 'selected');
+    const verify = generic('verify', 'selected');
+    const quote = editor.lastChild.firstChild;
+    setRange(editor, hello, 0, quote, 3);
+    const genericQuote = generic('capture', 'genericQuote');
+    const descendant = editor.querySelector('em');
+    descendant.tabIndex = -1;
+    setRange(editor, descendant.firstChild, 0, descendant.firstChild, 5);
+    descendant.focus();
+    const descendantFocus = document.activeElement === descendant;
+    const descendantCapture = generic('capture', 'descendant');
+    const control = document.createElement('button');
+    control.textContent = 'Embedded control';
+    editor.append(control);
+    const rejects = [recipient, outer.firstChild, readonly, control].map((target, i) => {
+      const leaf = target.firstElementChild?.firstChild ?? target.firstChild;
+      setRange(target, leaf, 0, leaf, 2);
+      return generic('capture', 'excluded-' + i);
+    });
+    const embeddedInput = document.createElement('input');
+    embeddedInput.value = 'Embedded value';
+    editor.append(embeddedInput);
+    embeddedInput.focus();
+    rejects.push(generic('capture', 'embedded-input'));
+    host.remove();
+    return {full, apply, afterApply, crosses, tail, appended, wrapped, beforeWrapped, empty, ambiguous,
+      selected, verify, genericQuote, descendantFocus, descendantCapture, rejects};
+  })()`);
+  assert.equal(result.full.text, 'Authored reply');
+  assert.match(result.apply.error, /Capture it again/);
+  assert.equal(result.afterApply, 'Authored reply');
+  assert.match(result.crosses.error, /outside quoted history/);
+  assert.match(result.tail.error, /outside quoted history/);
+  assert.equal(result.appended.text, 'Authored reply');
+  assert.match(result.wrapped.error, /outside quoted history/);
+  assert.equal(result.beforeWrapped.text, 'Authored');
+  assert.equal(result.empty.text, '');
+  assert.match(result.ambiguous.error, /Select text you wrote/);
+  assert.equal(result.selected.text, 'Hello world');
+  assert.deepEqual(result.verify, {ok:true});
+  assert.match(result.genericQuote.error, /outside quoted history/);
+  assert.equal(result.descendantFocus, true);
+  assert.equal(result.descendantCapture.text, 'world');
+  for (const rejected of result.rejects) {
+    assert.equal(typeof rejected.error, 'string');
+    assert.equal(Object.hasOwn(rejected, 'text'), false);
+  }
 }

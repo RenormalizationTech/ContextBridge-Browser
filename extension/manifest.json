@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "ContextBridge Browser",
   "version": "0.1.0",
-  "description": "Ask your installed CLI agents about the active tab and selected project files.",
+  "description": "Ask installed CLI agents about pages and text files, review edits, and fill forms.",
   "minimum_chrome_version": "116",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwUtQH7JzQwXTMNqRFg/IAxJQATItjMaQOivzEqQPfD10AZjP0oQ+pn/TEYWXBjc1MnbmwiilHoD/vR6Pk/GJkak4mz1zeEaSq7TrfgGzHSdVfVusiIXdBq0HyVUQZwM2r8/UTQ396u18p33e/lkRpdz/pDMo1ANpWbdOYpGFKFH6o8CWMCz5/cV7ZU506qmsG1qL3igT6cooMvakudrOKGeRUmBHMN8SIpXAPGI9pCCZvEAEuJZUZ8eGWXzjG7voeVFNVdyVIbQs372J8KyNCi75uF5dDREx8X1Gl47tjddaq4KQqMKjU8nZKvkzao0z97tTFe/DMbW316LMRNO4nwIDAQAB",
   "permissions": [

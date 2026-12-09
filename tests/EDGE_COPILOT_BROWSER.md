@@ -1,6 +1,6 @@
 # Prepared disposable Edge/Copilot browser probe
 
-This fixture and the run notes below target the retired Copilot SDK, standalone attachment picker, and consent dialog. The current panel uses the installed Copilot CLI, project @file, and Send. The current panel flow is covered by `node --test tests/test_panel_capabilities.mjs`.
+This fixture and the run notes below target the retired Copilot SDK, its attachment picker, and its consent dialog. The current panel uses the installed Copilot CLI, **Attach file**, and **Send**. The current panel flow is covered by `node --test tests/test_panel_capabilities.mjs`.
 
 This is a reviewable opt-in fixture. One authorized run reached the synthetic page and loaded the copied extension, but timed out waiting for the Edge side-panel target before provider selection or consent. It therefore did not reach an authenticated Copilot session or submit a model turn. The harness reported that its owned fixture scratch was removed. The default invocation exits before creating a profile, starting a browser, accessing `gh`, or making requests. Running with `--live-gh` explicitly authorizes the following live behavior and may incur model usage:
 

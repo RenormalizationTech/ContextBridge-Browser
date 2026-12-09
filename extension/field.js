@@ -4,22 +4,29 @@ export function fieldOperation(action, token, expectedURL, replacement) {
   const key = "contextBridgeField";
   const limit = 24000;
   const stale = { error: "The field or page changed. Capture it again." };
-  const blocked = { error: "Focus a supported text input, textarea, or plain editable field on the page. Private fields, frames and rich editors are unavailable." };
+  const blocked = { error: "Focus a supported text input, textarea, or editable field on the page. Select authored text in rich editors." };
   const previous = globalThis[key];
   if (action === "release") {
     if (previous?.token === token) previous.close();
     return null;
   }
-  if (location.href !== expectedURL || !["http:", "https:"].includes(location.protocol) ||
-      document.visibilityState !== "visible") return stale;
+  if (window !== window.top || location.href !== expectedURL ||
+      !["http:", "https:"].includes(location.protocol) || document.visibilityState !== "visible") return stale;
 
-  function describe(element) {
+  const privateArea = '[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"],[aria-readonly="true"],[readonly],[disabled],[data-private],[data-sensitive]';
+  const privateTerms = /pass(?:word|code|phrase)|\b(?:pin|otp|cvv|cvc|ssn|secret|credential|token)\b|one[ -]time|security[ -]code|credit[ -]card|\bcc[ -]/i;
+  function visible(element) {
+    const style = getComputedStyle(element);
+    return style.display !== "none" && style.visibility === "visible" &&
+      style.opacity !== "0" && style.contentVisibility !== "hidden" && (!style.webkitTextSecurity || style.webkitTextSecurity === "none");
+  }
+
+  function fieldHints(element) {
     if (!element || element.getRootNode() !== document || !element.isConnected ||
-        element.closest('[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"],[aria-readonly="true"],[data-private],[data-sensitive]') ||
-        !element.getClientRects().length || getComputedStyle(element).visibility !== "visible") return null;
-    const mask = getComputedStyle(element).webkitTextSecurity;
-    if (mask && mask !== "none") return null;
-    const privateTerms = /pass(?:word|code|phrase)|\b(?:pin|otp|cvv|cvc|ssn|secret|credential|token)\b|one[ -]time|security[ -]code|credit[ -]card|\bcc[ -]/i;
+        element.closest(privateArea) || !element.getClientRects().length) return null;
+    for (let node = element; node; node = node.parentElement) {
+      if (!visible(node)) return null;
+    }
     const nativeLabels = Array.from(element.labels ?? [], label => label.textContent);
     const labelledBy = [];
     for (const id of (element.getAttribute("aria-labelledby") ?? "").split(/\s+/)) {
@@ -29,27 +36,47 @@ export function fieldOperation(action, token, expectedURL, replacement) {
     const placeholder = element.getAttribute("placeholder");
     const title = element.getAttribute("title");
     const name = element.getAttribute("name");
-    const hints = [element.id, name, placeholder, ariaLabel, title, ...labelledBy, ...nativeLabels];
+    const hints = [element.id, name, placeholder, ariaLabel, element.getAttribute("aria-placeholder"), title,
+      ...labelledBy, ...nativeLabels];
     if (privateTerms.test(hints.join(" ").replace(/[_-]/g, " "))) return null;
-    const label = [labelledBy.join(" "), ariaLabel, nativeLabels.join(" "), title, placeholder, name]
-      .map(value => value?.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim())
-      .find(Boolean)?.slice(0, 120).toWellFormed() ?? "Unlabelled field";
     const completion = (element.getAttribute("autocomplete") ?? "").trim().toLowerCase();
-    const formCompletion = (element.form?.getAttribute("autocomplete") ?? "").trim().toLowerCase();
+    const formCompletion = ((element.form ?? element.closest("form"))?.getAttribute("autocomplete") ?? "").trim().toLowerCase();
     const benignCompletion = ["", "on", "off", "name", "given-name", "additional-name",
       "family-name", "honorific-prefix", "honorific-suffix", "organization", "organization-title"];
     if (![completion, formCompletion].every(value => benignCompletion.includes(value))) return null;
+    return { labels: [labelledBy.join(" "), ariaLabel, nativeLabels.join(" "), title, placeholder, name], hints };
+  }
 
+  const gmail = location.origin === "https://mail.google.com";
+  const outlook = ["https://outlook.live.com", "https://outlook.office.com", "https://outlook.office365.com",
+    "https://outlook.cloud.microsoft"].includes(location.origin);
+  const recipientHint = /^(?:to|cc|bcc)(?:\s*[:;,]\s*|\s*$)|\b(?:recipients?|people picker|email addresses?)\b/i;
+
+  function simpleEditable(element) {
+    return element.childNodes.length <= 1 && (!element.firstChild || element.firstChild.nodeType === Node.TEXT_NODE);
+  }
+
+  function isRichEditable(element) {
+    return element?.isContentEditable && (gmail || outlook || element.matches('[aria-multiline="true"],[g_editable="true"]') ||
+      (element.contentEditable === "true" && !simpleEditable(element)));
+  }
+
+  function describe(element) {
+    const info = fieldHints(element);
+    if (!info || ((gmail || outlook) && info.hints.some(value => recipientHint.test(value?.trim() ?? "")))) return null;
+    const label = info.labels
+      .map(value => value?.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim())
+      .find(Boolean)?.slice(0, 120).toWellFormed() ?? "Unlabelled field";
     if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
-      if (element.matches(":disabled, [readonly]")) return null;
+      if (element.matches(":disabled, [readonly]") ||
+          element.parentElement?.closest('[contenteditable]:not([contenteditable="false"])')) return null;
       if (element instanceof HTMLInputElement && !["text", "search"].includes(element.type)) return null;
       return { kind: element instanceof HTMLInputElement ? "Text input" : "Textarea",
         label, value: element.value, start: element.selectionStart, end: element.selectionEnd };
     }
     if (!(element instanceof HTMLElement) || !element.isContentEditable ||
-        !["true", "plaintext-only"].includes(element.contentEditable) ||
-        element.parentElement?.isContentEditable || element.childNodes.length > 1 ||
-        (element.firstChild && element.firstChild.nodeType !== Node.TEXT_NODE)) return null;
+        !["true", "plaintext-only"].includes(element.contentEditable) || isRichEditable(element) ||
+        element.parentElement?.closest("[contenteditable], [role=textbox], [role=combobox]") || !simpleEditable(element)) return null;
     const selection = getSelection();
     const range = selection?.rangeCount === 1 ? selection.getRangeAt(0) : null;
     if (!range || !element.contains(range.startContainer) || !element.contains(range.endContainer)) return null;
@@ -58,9 +85,195 @@ export function fieldOperation(action, token, expectedURL, replacement) {
       start: offset(range.startContainer, range.startOffset), end: offset(range.endContainer, range.endOffset) };
   }
 
+  function captureRich(editor) {
+    const blockedEditor = { error: "Focus a supported text input or a visible, writable rich editor in the page, then capture again." };
+    const selectAuthored = "Select text you wrote in the editor, outside quoted history, signatures, and other controls.";
+    const protectedContent = 'blockquote,[type=cite],[data-quote],[data-signature],.gmail_quote,.gmail_quote_container,' +
+      '.gmail_extra,.gmail_attr,.gmail_signature,[data-smartmail="gmail_signature"],#divRplyFwdMsg,#appendonsend,#Signature';
+    const selection = () => {
+      const current = window.getSelection();
+      return current?.rangeCount === 1 ? current.getRangeAt(0) : null;
+    };
+    const range = selection()?.cloneRange();
+    function focusBelongs(active) {
+      if (active === editor) return !editor.shadowRoot;
+      if (!(active instanceof HTMLElement) || !active.isContentEditable || !editor.contains(active)) return false;
+      for (let node = active; node !== editor; node = node.parentElement) {
+        if (!node.matches("div,p,span,b,strong,i,em,u,small,pre,code,li,ul,ol") || node.shadowRoot ||
+            node.matches(`${privateArea},[contenteditable],[role],[aria-haspopup],[aria-autocomplete]`) ||
+            !visible(node)) return false;
+      }
+      return !editor.shadowRoot;
+    }
+    const supported = () => {
+      const info = fieldHints(editor);
+      return info && editor instanceof HTMLElement && !editor.localName.includes("-") && !editor.shadowRoot &&
+        ["true", "plaintext-only"].includes(editor.contentEditable) &&
+        editor.isContentEditable && !editor.parentElement?.closest("[contenteditable], [role=textbox], [role=combobox]") &&
+        !editor.matches('[role]:not([role="textbox"]), [aria-autocomplete]:not([aria-autocomplete="none"])') &&
+        !editor.closest(protectedContent) && !editor.querySelector('[contenteditable]:not([contenteditable="false"])') &&
+        !info.hints.some(value => recipientHint.test(value?.trim() ?? ""));
+    };
+    if (!supported() || !focusBelongs(document.activeElement) || !range || !editor.contains(range.startContainer) ||
+        !editor.contains(range.endContainer)) return blockedEditor;
+
+    const isGmailBody = () => gmail &&
+      editor.matches('[role="textbox"]:is([g_editable="true"],.Am.Al.editable[aria-multiline="true"])');
+    const isOutlookBody = () => outlook && editor.matches('[role="textbox"][aria-multiline="true"]') &&
+      /^message body(?:$|[,:.])/i.test(editor.getAttribute("aria-label") ?? "");
+    const gmailBody = isGmailBody();
+    const outlookBody = isOutlookBody();
+    const boundary = gmail ? '.gmail_quote,.gmail_quote_container,.gmail_signature,[data-smartmail="gmail_signature"]' :
+      outlook ? '#divRplyFwdMsg,#appendonsend,#Signature' : null;
+    const excluded = `${privateArea},${protectedContent},[contenteditable],[role="button"],[role="textbox"],[role="combobox"]`;
+    const inline = "a,b,bdi,bdo,code,del,em,font,i,ins,kbd,mark,s,samp,small,span,strike,strong,sub,sup,u,var";
+    const blocks = "div,p,li,pre,ul,ol,h1,h2,h3,h4,h5,h6";
+    const quoteText = /(?:^|\n)[ \t]*(?:>|--[ \t]*(?:\n|$)|[_-]{5,}[ \t]*(?:\n|$)|on [^\n]+ wrote:|from:[ \t]+|sent:[ \t]+|to:[ \t]+|cc:[ \t]+|subject:[ \t]+|sent from my\b|get outlook for\b)/i;
+    const { startContainer, startOffset, endContainer, endOffset } = range;
+    const selected = !range.collapsed;
+
+    function read() {
+      // Some clients insert a reply divider followed by sibling quote nodes.
+      // Treat a recognized divider as a cutoff, including everything after it.
+      const marker = boundary && editor.querySelector(boundary);
+      let cutoff = marker;
+      if (marker && outlook) {
+        let previous = marker.previousSibling;
+        while (previous?.nodeType === Node.TEXT_NODE && !previous.data.trim()) previous = previous.previousSibling;
+        if (previous?.localName === "hr") cutoff = previous;
+      }
+      if (cutoff) {
+        const parent = cutoff.parentNode;
+        const index = Array.prototype.indexOf.call(parent.childNodes, cutoff);
+        const end = range.cloneRange();
+        end.collapse(false);
+        if (end.comparePoint(parent, index) < 0) throw new Error(selectAuthored);
+      }
+      const directBoundary = (gmailBody || outlookBody) && cutoff?.parentElement === editor ? cutoff : null;
+      for (const node of [startContainer, endContainer]) {
+        for (let element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+          element && element !== editor; element = element.parentElement) {
+          if (element.matches(excluded) || !visible(element)) throw new Error(selectAuthored);
+        }
+      }
+
+      let visited = 0;
+      function textOf(parent, depth) {
+        if (depth > 64) throw new Error("The editor format is too complex to capture.");
+        let text = "";
+        let seen = false;
+        let previousBlock = false;
+        for (const node of parent.childNodes) {
+          if (++visited > 6000) throw new Error("The editor format is too complex to capture.");
+          if (!selected && node === directBoundary) break;
+          if (selected && !range.intersectsNode(node)) continue;
+          let part;
+          let block = false;
+          if (node.nodeType === Node.TEXT_NODE) {
+            part = node.data.slice(selected && node === startContainer ? startOffset : 0,
+              selected && node === endContainer ? endOffset : undefined);
+          } else if (node.nodeType === Node.ELEMENT_NODE) {
+            if (node.matches(excluded) || !node.matches(`br,${inline},${blocks}`) || !visible(node)) {
+              throw new Error(selectAuthored);
+            }
+            block = node.matches(blocks);
+            part = node.localName === "br" ? "\n" : textOf(node, depth + 1);
+            if (block && part === "\n" && node.childNodes.length === 1 && node.firstChild?.localName === "br") part = "";
+          } else continue;
+
+          if (!part && !block) continue;
+          if (seen && (block || previousBlock)) text += "\n";
+          text += part;
+          if (text.length > limit) throw new Error("The editor exceeds 24,000 characters. Select a shorter excerpt.");
+          seen = true;
+          previousBlock = block;
+        }
+        return text;
+      }
+      let text = textOf(editor, 0);
+      if (!selected && text === "\n") text = "";
+      if ((!selected && text && !directBoundary) || (selected && !text.trim()) || quoteText.test(text)) {
+        throw new Error(selectAuthored);
+      }
+      if (!text.isWellFormed() || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(text)) {
+        throw new Error("The editor contains unsupported text.");
+      }
+      return text;
+    }
+
+    let text;
+    try {
+      text = read();
+    } catch (error) {
+      return { error: error.message };
+    }
+
+    const ancestors = new Set();
+    for (let node = editor; node; node = node.parentNode) ancestors.add(node);
+    let changed = false;
+    function observe(records) {
+      changed ||= records.some(record => {
+        // Sites may restyle the composer when the user moves to the panel.
+        // Verify its current visibility and composer markers separately.
+        if (record.type === "attributes" && ancestors.has(record.target)) {
+          return record.attributeName !== "class" && record.attributeName !== "style";
+        }
+        return editor.contains(record.target) || Array.from(record.removedNodes).some(node => ancestors.has(node));
+      });
+    }
+    const observer = new MutationObserver(observe);
+    observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+    function sameSelection() {
+      const current = selection();
+      return current?.startContainer === startContainer && current.startOffset === startOffset &&
+        current.endContainer === endContainer && current.endOffset === endOffset;
+    }
+    function onSelection() {
+      if (document.hasFocus() && focusBelongs(document.activeElement) && !sameSelection()) changed = true;
+    }
+    function onEdit(event) {
+      if (editor.contains(event.target)) changed = true;
+    }
+    function onFocus(event) {
+      if (!focusBelongs(event.target)) changed = true;
+    }
+    const timer = setTimeout(close, 15 * 60 * 1000);
+    function close() {
+      observer.disconnect();
+      clearTimeout(timer);
+      document.removeEventListener("selectionchange", onSelection);
+      document.removeEventListener("beforeinput", onEdit, true);
+      document.removeEventListener("input", onEdit, true);
+      document.removeEventListener("focusin", onFocus, true);
+      window.removeEventListener("hashchange", close);
+      window.removeEventListener("pagehide", close);
+      if (globalThis[key]?.token === token) delete globalThis[key];
+    }
+    document.addEventListener("selectionchange", onSelection);
+    document.addEventListener("beforeinput", onEdit, true);
+    document.addEventListener("input", onEdit, true);
+    document.addEventListener("focusin", onFocus, true);
+    window.addEventListener("hashchange", close, { once: true });
+    window.addEventListener("pagehide", close, { once: true });
+    globalThis[key] = { token, rich: true, close, valid() {
+      observe(observer.takeRecords());
+      const active = document.activeElement;
+      if (changed || !supported() || !sameSelection() || isGmailBody() !== gmailBody || isOutlookBody() !== outlookBody ||
+          (!focusBelongs(active) && (document.hasFocus() || active !== document.body))) return false;
+      try {
+        return read() === text;
+      } catch {
+        return false;
+      }
+    } };
+    return { kind: "Rich editor", rich: true, selected, text, multiline: true };
+  }
+
   if (action === "capture") {
     previous?.close();
     const element = document.activeElement;
+    const editableRoot = element?.isContentEditable && element.closest("[contenteditable]");
+    if (isRichEditable(editableRoot)) return captureRich(editableRoot);
     const field = describe(element);
     if (!field) return blocked;
     if (field.value.length > limit || !field.value.isWellFormed() || field.value.includes("\r")) {
@@ -118,7 +331,7 @@ export function fieldOperation(action, token, expectedURL, replacement) {
     return stale;
   }
   if (action === "verify") return { ok: true };
-  if (action !== "apply") return stale;
+  if (action !== "apply" || previous.rich) return stale;
   const { element, field, selected } = previous;
   previous.close(); // Consume before any write or site event, including a failed apply.
   if (typeof replacement !== "string" || replacement.length > limit || !replacement.isWellFormed() ||

@@ -1,6 +1,8 @@
 const MAX_BYTES = 16 * 1024;
 export const TEXT_EXTENSIONS = [".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".tex"];
 const BAD_CONTROLS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u;
+const isRestrictedName = name => name.startsWith(".") ||
+  /^(?:node_modules|credentials?|secrets?|id_(?:rsa|ed25519|ecdsa|dsa))(?:[._-]|$)/i.test(name);
 
 export async function readAttachment(file) {
   if (!file || !TEXT_EXTENSIONS.some((extension) => file.name.toLowerCase().endsWith(extension)) ||
@@ -8,6 +10,7 @@ export async function readAttachment(file) {
       /[/\\]/u.test(file.name) || BAD_CONTROLS.test(file.name)) {
     throw new Error("Choose a .txt, .md, .markdown, .csv, .tsv, .json, or .tex file with a valid name.");
   }
+  if (isRestrictedName(file.name)) throw new Error("Choose a non-hidden, non-credential text file.");
   if (file.size === 0 || file.size > MAX_BYTES) throw new Error("Choose a nonempty file of at most 16 KiB.");
   let text;
   try {
@@ -22,9 +25,8 @@ export async function readAttachment(file) {
 
 export async function readProjectAttachment(directory, handle) {
   const parts = await directory.resolve(handle);
-  if (!parts?.length || parts.some((part) => !part || part.startsWith(".") ||
-      /[/\\]/u.test(part) || BAD_CONTROLS.test(part) || !part.isWellFormed() ||
-      /^(?:node_modules|credentials?|secrets?|id_(?:rsa|ed25519|ecdsa|dsa))(?:[._-]|$)/i.test(part))) {
+  if (!parts?.length || parts.some((part) => !part || isRestrictedName(part) ||
+      /[/\\]/u.test(part) || BAD_CONTROLS.test(part) || !part.isWellFormed())) {
     throw new Error("Choose a non-hidden, non-credential text file inside the selected project.");
   }
   const file = await handle.getFile();

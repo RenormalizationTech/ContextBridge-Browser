@@ -27,6 +27,7 @@ function harness(modes) {
   class Element {
     constructor() { this.events = {}; this.value = ''; this.textContent = ''; this.hidden = false; this.children = []; this.dataset = {}; }
     addEventListener(name, fn) { this.events[name] = fn; }
+    setAttribute(name, value) { this[name] = value; }
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
     focus() {}
@@ -81,14 +82,17 @@ function harness(modes) {
       assert.notEqual(world, 'MAIN');
       if (func.name === 'readPage') return [{ result: { source: 'page', title: 'Fixture', origin: new URL(tab.url).origin, text: 'page' } }];
       if (func.name !== 'fieldOperation') return [{ documentId: 'fixture' }];
+      assert.equal(target.tabId, tab.id);
+      assert.equal(args[2], tab.url);
+      (state.fieldCalls ??= []).push([args[0], target.documentIds?.[0]]);
       if (args[0] === 'capture') return [{ documentId: 'fixture', result: state.captureField
         ? await state.captureField()
         : { kind: 'Textarea', label: 'Local-only name', selected: true, text: '  field text\n', multiline: true } }];
       assert.deepEqual(Array.from(target.documentIds), ['fixture']);
-      if (args[0] === 'verify') return [{ result: { ok: true } }];
+      if (args[0] === 'verify') return [{ documentId: 'fixture', result: { ok: !state.fieldStale } }];
       if (args[0] === 'apply') {
         (state.applied ??= []).push(args[3]);
-        return [{ result: { applied: true, retained: true } }];
+        return [{ documentId: 'fixture', result: { applied: true, retained: true } }];
       }
       return [{ result: null }];
     } },
@@ -146,21 +150,30 @@ function harness(modes) {
           } };
         state.ports.push(port); return port;
       } } };
-  const context = { document, chrome, providerError, ...fieldTools, ...overleafTools, ...colabTools, crypto: {randomUUID: () => "token"}, ...attachment, setSettingsBusy() {}, resetModels() {}, pendingModels() {}, refreshModelEfforts() {}, turnSettings: () => state.settings ?? {},
+  const context = { document, chrome, providerError, ...fieldTools, ...overleafTools, ...colabTools,
+    crypto: {randomUUID: () => "token"}, navigator: {clipboard:{writeText: async text => {state.copied = text;}}},
+    ...attachment, setSettingsBusy() {}, resetModels() {}, pendingModels() {}, refreshModelEfforts() {}, turnSettings: () => state.settings ?? {},
     loadModels: async () => { state.modelLoads++; }, installPreview: function installPreview() {}, previewChannel: 'fixture',
     window: {
       confirm() { assert.fail('Ask must not open a confirmation dialog'); },
       async showDirectoryPicker(options) { assert.equal(options.mode, 'read'); return directory; },
-      async showOpenFilePicker(options) { assert.equal(options.startIn, directory); return [handle]; },
+      async showOpenFilePicker(options) {
+        if (options.startIn) assert.equal(options.startIn, directory);
+        return [handle];
+      },
     },
     URL, Date: {now: () => state.now?.() ?? Date.now()}, setTimeout, clearTimeout, TextEncoder, queueMicrotask };
   vm.runInNewContext(panelSource, context);
   const file = { name: 'note.txt', size: 7, arrayBuffer: async () => Uint8Array.from(Buffer.from('fixture')).buffer };
-  async function select() {
-    if (el('#project-file').hidden) await el('#project-choose').events.click();
+  async function select(useProject = true) {
+    if (useProject && el('#project-status').hidden) await el('#project-choose').events.click();
     await el('#project-file').events.click();
   }
-  async function submit() { el('#question').value = 'Question'; await el('#composer').events.submit({ preventDefault() {} }); await new Promise(resolve => setImmediate(resolve)); }
+  async function submit(edit = false) {
+    el('#question').value = 'Question';
+    await el('#composer').events.submit({ submitter: el(edit ? '#suggest-edit' : '#send'), preventDefault() {} });
+    await new Promise(resolve => setImmediate(resolve));
+  }
   return { state, el, select, submit, chrome, tab,
     setProjectPath(path) { projectPath = path; }, get projectReads() { return projectReads; } };
 }
@@ -171,7 +184,7 @@ test('Agent selection and file picking stay local until Send', async () => {
     h.el('#provider').value = name;
     h.el('#provider').events.change();
     assert.equal(h.el('#attachment-info').hidden, true);
-    assert.equal(h.el('#project-file').hidden, true);
+    assert.equal(h.el('#project-file').hidden, false);
     assert.equal(h.el('#local-access').hidden, name !== 'agy');
     assert.equal(h.el('#model-settings').hidden, false);
     assert.ok(h.el('#send').title.includes(label));
@@ -471,14 +484,9 @@ for (const [provider, label] of [['agy', 'Antigravity'], ['copilot', 'GitHub Cop
     const h = harness(['edit']);
     h.el('#provider').value = provider;
     h.el('#provider').events.change();
-    await h.el('#project-choose').events.click();
-    await h.el('#edit-mode').events.click();
-    assert.match(h.el('#edit-consent-text').textContent, new RegExp(label));
-    assert.equal(h.state.ports.length, 0);
-    await h.el('#edit-enable').events.click();
     await h.el('#field-capture').events.click();
     assert.equal(h.el('#context-text').textContent, '  field text\n');
-    await h.submit();
+    await h.submit(true);
     const [port] = h.state.ports;
     assert.deepEqual(port.sent.map(message => message.type), ['select_provider', 'consent', 'ask']);
     const request = port.sent[2];
@@ -523,10 +531,14 @@ test('Ask switches page and field context within one provider session, including
 
   const capture = h.el('#field-capture').events.click;
   await capture();
-  assert.equal(h.el('#attachment-info').hidden, true);
+  assert.equal(h.el('#attachment-info').hidden, false);
+  assert.equal(h.el('#context-text').hidden, false);
   assert.deepEqual(h.el('#transcript').children, messages);
   await h.submit();
   assert.equal(h.el('#transcript').children.length, 4);
+  assert.equal(h.el('#context-text').hidden, true);
+  h.el('#context-expand').events.click();
+  assert.equal(h.el('#context-text').hidden, false);
 
   h.state.captureField = () => ({
     kind: 'Text input', label: 'Local label', selected: false, text: 'replacement capture', multiline: false,
@@ -555,7 +567,80 @@ test('Ask switches page and field context within one provider session, including
   assert.deepEqual(requests.map(({page: {source, text}}) => [source, text]), [
     ['page', 'page'], ['field', '  field text\n'], ['field', 'replacement capture'], ['page', 'page'],
   ]);
-  assert.ok(requests.every(request => !('attachment' in request)));
+  assert.deepEqual(requests.map(request => request.attachment), [undefined, {name:'note.txt', text:'fixture'}, undefined, undefined]);
+});
+
+test('A suggested edit uses a fresh agent connection and leaves Ask history and the attachment picker intact', async () => {
+  const h = harness(['new', 'edit']);
+  await h.submit();
+  const messages = h.el('#transcript').children.slice();
+  await h.el('#field-capture').events.click();
+  await h.select(false);
+  await h.submit(true);
+  const [askPort, editPort] = h.state.ports;
+  assert.equal(askPort.sent.length, 1);
+  assert.deepEqual(editPort.sent.map(message => message.type), ['hello', 'ask']);
+  assert.deepEqual(editPort.sent[1].attachment, {name:'note.txt', text:'fixture'});
+  assert.equal(h.el('#context-text').hidden, true);
+  assert.equal(h.el('#context-expand').hidden, true);
+  assert.equal(h.el('#attachment-info').hidden, true);
+  assert.deepEqual(h.el('#transcript').children, messages);
+  h.el('#field-clear').events.click();
+  assert.equal(h.el('#edit-review').hidden, true);
+  await h.submit();
+  assert.equal(h.state.ports.length, 2);
+  assert.equal(askPort.sent.length, 2);
+  assert.equal(askPort.sent[1].page.source, 'page');
+});
+
+test('Rich editor suggestions are clipboard-only and a stale editor never reaches a provider', async () => {
+  const h = harness(['edit']);
+  h.tab.url = 'https://outlook.office.com/mail/inbox';
+  h.state.captureField = () => ({kind:'Rich editor', rich:true, selected:false, text:'Authored reply', multiline:true});
+  await h.el('#field-capture').events.click();
+  assert.equal(h.el('#context-text').textContent, 'Authored reply');
+  await h.submit(true);
+  assert.equal(h.el('#edit-apply').hidden, true);
+  assert.equal(h.el('#edit-copy').hidden, false);
+  await h.el('#edit-apply').events.click();
+  await h.el('#edit-copy').events.click();
+  assert.equal(h.state.copied, 'after\n  text');
+  assert.deepEqual(h.state.fieldCalls.map(([action]) => action), ['capture', 'verify', 'verify']);
+  assert.deepEqual(h.state.ports[0].sent[0].page, {
+    source:'field', title:'Rich editor', origin:'https://outlook.office.com', text:'Authored reply',
+  });
+  assert.equal(h.state.applied, undefined);
+  h.el('#edit-discard').events.click();
+  h.state.fieldStale = true;
+  await h.submit();
+  assert.match(h.el('#status').textContent, /Capture it again/);
+  assert.equal(h.state.ports.length, 1);
+});
+
+test('Rich captures isolate provider history and a blocked capture cannot send page context', async () => {
+  const h = harness(['new', 'new', 'new', 'new']);
+  await h.submit();
+  h.state.captureField = () => ({kind:'Rich editor', rich:true, selected:true, text:'First draft', multiline:true});
+  await h.el('#field-capture').events.click();
+  await h.submit();
+  h.state.captureField = () => ({kind:'Rich editor', rich:true, selected:true, text:'Second draft', multiline:true});
+  await h.el('#field-capture').events.click();
+  await h.submit();
+  assert.deepEqual(h.state.ports.map(port => port.sent.map(message => message.page.text)),
+    [['page'], ['First draft'], ['Second draft']]);
+  h.state.captureField = () => ({error:'Select authored text.'});
+  await h.el('#field-capture').events.click();
+  await h.submit();
+  assert.equal(h.el('#send').disabled, true);
+  assert.equal(h.state.ports.length, 3);
+  const entries = h.el('#transcript').children.length;
+  assert.equal(entries, 6);
+  h.el('#field-clear').events.click();
+  assert.equal(h.el('#transcript').children.length, entries);
+  await h.submit();
+  assert.equal(h.el('#transcript').children.length, entries + 2);
+  assert.equal(h.state.ports.length, 4);
+  assert.equal(h.state.ports[3].sent[0].page.source, 'page');
 });
 
 test('New chat invalidates a capture still awaiting the page', async () => {
@@ -579,6 +664,7 @@ test('Overleaf Ask sends only previewed model text through the existing session'
   const h = harness(['new']);
   h.tab.url = 'https://www.overleaf.com/project/fixture';
   await h.submit();
+  h.state.overleafResults = {capture: {issue:'edit_mode'}};
   h.state.overleafSnapshot = { docId: 'private-id', name: 'main.tex', length: 50,
     anchor: 30, head: 38, text: '  model\n' };
   await h.el('#field-capture').events.click();
@@ -591,7 +677,7 @@ test('Overleaf Ask sends only previewed model text through the existing session'
   assert.deepEqual(request.page, { source: 'field', origin: 'https://www.overleaf.com',
     title: 'Overleaf TeX selection', text: '  model\n' });
   assert.doesNotMatch(JSON.stringify(request), /private-id|main\.tex/);
-  assert.deepEqual(h.state.overleafCalls, [undefined, 'overleaf-document', 'overleaf-document']);
+  assert.deepEqual(h.state.overleafCalls, ['overleaf-document', 'overleaf-document', 'overleaf-document']);
   assert.equal(h.el('#transcript').children.length, 4);
 });
 
@@ -604,6 +690,7 @@ test('Overleaf rejects a stale selection, active file, source text, or browser d
   ]) {
     const h = harness(['new']);
     h.tab.url = 'https://overleaf.com/project/fixture';
+    h.state.overleafResults = {capture: {issue:'edit_mode'}};
     h.state.overleafSnapshot = {docId: 'fixture', name: 'main.tex', length: 7, anchor: 1, head: 4, text: 'old'};
     await h.el('#field-capture').events.click();
     mutate(h.state);
@@ -614,18 +701,14 @@ test('Overleaf rejects a stale selection, active file, source text, or browser d
   }
 });
 
-test('Overleaf capture fails closed in Ask and Field editing when the editor is hidden', async () => {
+test('Overleaf capture fails closed for Ask and Suggest edit when the editor is hidden', async () => {
   const h = harness(['new']);
   h.tab.url = 'https://www.overleaf.com/project/fixture';
   h.state.overleafSnapshot = {issue: 'hidden'};
-  await h.el('#field-capture').events.click();
-  assert.match(h.el('#context-text').textContent, /CodeMirror view is hidden/);
-  await h.submit();
+  assert.equal(h.el('#suggest-edit').hidden, true);
+  await h.submit(true);
   assert.equal(h.state.ports.length, 0);
 
-  await h.el('#project-choose').events.click();
-  await h.el('#edit-mode').events.click();
-  await h.el('#edit-enable').events.click();
   await h.el('#field-capture').events.click();
   assert.match(h.el('#context-text').textContent, /CodeMirror view is hidden/);
   await h.submit();
@@ -640,6 +723,7 @@ test('Overleaf revalidates after provider negotiation and before forwarding sour
   h.tab.url = 'https://www.overleaf.com/project/fixture';
   h.el('#provider').value = 'copilot';
   h.el('#provider').events.change();
+  h.state.overleafResults = {capture: {issue:'edit_mode'}};
   h.state.overleafSnapshot = {docId: 'fixture', name: 'main.tex', length: 3, anchor: 0, head: 0, text: 'old'};
   await h.el('#field-capture').events.click();
   h.state.onConsent = () => { h.state.overleafSnapshot = {...h.state.overleafSnapshot, text: 'new'}; };
@@ -652,12 +736,9 @@ test('Overleaf proposals use only the selected text and Apply routes once to the
   const h = harness(['edit']);
   h.tab.url = 'https://www.overleaf.com/project/fixture';
   h.state.overleafSnapshot = {docId: 'fixture', name: 'main.tex', length: 20, anchor: 7, head: 13, text: 'chosen'};
-  await h.el('#project-choose').events.click();
-  await h.el('#edit-mode').events.click();
-  await h.el('#edit-enable').events.click();
   await h.el('#field-capture').events.click();
   assert.equal(h.state.ports.length, 0);
-  await h.submit();
+  await h.submit(true);
   assert.equal(h.state.ports[0].sent[0].page.text, 'chosen');
   assert.equal(h.el('#edit-original').textContent, 'chosen');
   assert.match(h.el('#edit-target').textContent, /main\.tex/);
@@ -674,11 +755,8 @@ test('Overleaf Apply refuses to route a proposal after the tab or project URL ch
     const h = harness(['edit']);
     h.tab.url = 'https://www.overleaf.com/project/fixture';
     h.state.overleafSnapshot = {docId: 'fixture', name: 'main.tex', length: 20, anchor: 7, head: 13, text: 'chosen'};
-    await h.el('#project-choose').events.click();
-    await h.el('#edit-mode').events.click();
-    await h.el('#edit-enable').events.click();
     await h.el('#field-capture').events.click();
-    await h.submit();
+    await h.submit(true);
     assert.equal(h.el('#edit-review').hidden, false);
     change(h.tab);
     await h.el('#edit-apply').events.click();
@@ -699,7 +777,7 @@ test('Colab Ask forwards only the captured notebook selection on the existing se
   assert.deepEqual(h.state.ports[0].sent[1].page, {source: 'field', title: 'Colab code selection',
     origin: 'https://colab.research.google.com', text: '  code'});
   assert.deepEqual(h.state.colabCalls, [
-    ['capture', undefined], ['verify', 'notebook-document'], ['verify', 'notebook-document'],
+    ['captureEdit', undefined], ['verify', 'notebook-document'], ['verify', 'notebook-document'],
   ]);
   h.state.colabSnapshot = {...h.state.colabSnapshot, anchor: 0};
   await h.submit();
@@ -707,7 +785,7 @@ test('Colab Ask forwards only the captured notebook selection on the existing se
   assert.equal(h.el('#send').disabled, true);
 });
 
-test('Colab capture failures never fall back to textarea in Ask or Field editing', async () => {
+test('Colab capture failures never fall back to a generic field', async () => {
   const h = harness([]);
   h.tab.url = 'https://colab.research.google.com/drive/fixture';
   h.state.colabSnapshot = {issue: 'colab_monaco_missing'};
@@ -715,12 +793,9 @@ test('Colab capture failures never fall back to textarea in Ask or Field editing
   assert.match(h.el('#context-text').textContent, /Monaco editor is unavailable/);
   await h.submit();
   assert.equal(h.state.ports.length, 0);
-  await h.el('#project-choose').events.click();
-  await h.el('#edit-mode').events.click();
-  await h.el('#edit-enable').events.click();
-  await h.el('#field-capture').events.click();
-  assert.match(h.el('#context-text').textContent, /Monaco editor is unavailable/);
-  assert.deepEqual(h.state.colabCalls.map(([action]) => action), ['capture', 'release', 'captureEdit', 'release']);
+  assert.equal(h.el('#suggest-edit').hidden, true);
+  await h.submit(true);
+  assert.deepEqual(h.state.colabCalls.map(([action]) => action), ['captureEdit', 'release']);
   assert.equal(h.state.ports.length, 0);
 });
 
@@ -728,12 +803,9 @@ test('Colab proposal exposes only the approved context and routes one reviewed r
   const h = harness(['edit']);
   h.tab.url = 'https://colab.research.google.com/drive/fixture';
   h.state.colabSnapshot = {text: '', anchor: 0, head: 0, version: 1, eol: '\r\n'};
-  await h.el('#project-choose').events.click();
-  await h.el('#edit-mode').events.click();
-  await h.el('#edit-enable').events.click();
   await h.el('#field-capture').events.click();
   assert.equal(h.state.ports.length, 0);
-  await h.submit();
+  await h.submit(true);
   assert.equal(h.state.ports[0].sent[0].page.text, '');
   assert.equal(h.el('#edit-original').textContent, '');
   assert.equal(h.el('#edit-replacement').textContent, 'after\r\n  text');
@@ -769,9 +841,6 @@ async function colabRunHarness() {
   h.state.colabSnapshot = {text: 'print', anchor: 0, head: 5, version: 1, eol: '\n'};
   h.state.colabResults = {prepareRun: {text:'print(7)'}, run: {state:'waiting'},
     runStatus: {completed:true, state:'text', text:'7'}};
-  await h.el('#project-choose').events.click();
-  await h.el('#edit-mode').events.click();
-  await h.el('#edit-enable').events.click();
   await h.el('#field-capture').events.click();
   await h.el('#site-action').events.click();
   return h;
@@ -850,9 +919,6 @@ test('Overleaf compiles once only after approval and reports the verified result
   h.state.overleafSnapshot = {docId:'fixture', name:'main.tex', length:7, anchor:0, head:0, text:'Preview'};
   h.state.overleafResults = {prepareRun:{text:'Preview'}, run:{state:'waiting'},
     runStatus:{completed:true, state:'error', text:'Fresh error'}};
-  await h.el('#project-choose').events.click();
-  await h.el('#edit-mode').events.click();
-  await h.el('#edit-enable').events.click();
   await h.el('#field-capture').events.click();
   await h.el('#site-action').events.click();
   assert.match(h.el('#site-review-label').textContent, /Recompile.*main\.tex/);
@@ -876,9 +942,6 @@ test('Overleaf result messages do not imply a clean compile from the PDF alone',
     h.tab.url = 'https://www.overleaf.com/project/fixture';
     h.state.overleafSnapshot = {docId:'fixture', name:'main.tex', length:7, anchor:0, head:0, text:'Preview'};
     h.state.overleafResults = {prepareRun:{text:'Preview'}, run:{state:'waiting'}, runStatus};
-    await h.el('#project-choose').events.click();
-    await h.el('#edit-mode').events.click();
-    await h.el('#edit-enable').events.click();
     await h.el('#field-capture').events.click();
     await h.el('#site-action').events.click();
     await h.el('#site-approve').events.click();
