@@ -54,6 +54,12 @@ const fakeHost = resolve(root, 'tests', 'field_fake_host.py');
 const manifestDir = resolve(profile, 'NativeMessagingHosts');
 await mkdir(manifestDir, {recursive: true});
 await cp(resolve(repo, 'extension'), extension, {recursive: true});
+// Only the disposable extension sees the local test draft as a Gmail body.
+if (!forms && !liveClaude) {
+  await writeFile(resolve(extension, 'field.js'), fieldSource.replace(
+    'location.origin === "https://mail.google.com"',
+    'location.origin === "https://mail.google.com" || document.activeElement?.id === "fixture-gmail"'));
+}
 const panelPath = resolve(extension, 'panel.js');
 await writeFile(panelPath, (await readFile(panelPath, 'utf8')).replace('com.contextbridge.browser', host));
 const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
@@ -249,6 +255,7 @@ try {
     await submit('ordinary Ask');
     await status(/Answer complete/);
     await verifyRichEditorDOM(js);
+    await verifyMailReplacement(js);
     console.log(`${product}: Gmail draft selection checks passed.`);
     const [pageAsk] = await logs();
     assert.match(pageAsk.page.text, /Neighbor text/);
@@ -512,6 +519,35 @@ try {
     await click('#field-clear');
     assert.equal(await transcriptSize(), beforeRichAsk + 2);
     await verifyOutlookAndGenericDOM(js);
+    await verifyDraftUndo(js, page);
+    await js(`document.body.insertAdjacentHTML('beforeend',
+      '<div id="fixture-gmail" contenteditable="true" role="textbox" aria-label="Message Body" aria-multiline="true">Old Name</div>')`);
+    await focus('fixture-gmail');
+    await selectText('fixture-gmail');
+    await click('#field-capture');
+    await wait(async () => await text('#context-text') === 'Old Name', 'Gmail capture');
+    await propose('single');
+    assert.equal(await shown('#edit-copy'), true);
+    assert.equal(await shown('#edit-apply'), true);
+    await click('#edit-apply');
+    await status(/Applied/);
+    assert.equal(await js('document.querySelector("#fixture-gmail").innerText'), 'New Name');
+    await focus('fixture-gmail');
+    await js(`(() => {
+      const editor = document.querySelector('#fixture-gmail');
+      editor.innerHTML = '<br>';
+      getSelection().collapse(editor, 0);
+    })()`);
+    await click('#field-capture');
+    await wait(async () => await text('#context-source') === 'Rich editor', 'empty draft capture');
+    await propose();
+    assert.equal(await shown('#edit-apply'), true, await text('#status'));
+    await click('#edit-apply');
+    await status(/Applied/);
+    assert.equal(await js('document.querySelector("#fixture-gmail").innerText.replaceAll("\\u00a0", " ")'), replacement);
+    await focus('fixture-gmail');
+    await js('document.execCommand("undo")');
+    assert.equal(await js('document.querySelector("#fixture-gmail").textContent'), '');
     console.log(`${product}: field Ask and reviewed editing passed on the synthetic page and native host.`);
   }
 } catch (error) {
@@ -543,6 +579,152 @@ try {
     server.closeAllConnections();
   });
   await rm(root, {recursive: true, force: true});
+}
+
+async function verifyDraftUndo(js, page) {
+  // Start with an actual input event so the draft already has an undo entry.
+  await js(`(() => {
+    const editor = document.createElement('div');
+    editor.id = 'undo-draft';
+    editor.contentEditable = 'true';
+    editor.setAttribute('role', 'textbox');
+    editor.setAttribute('g_editable', 'true');
+    document.body.append(editor);
+    editor.focus();
+  })()`);
+  const original = 'Hello Alex, please check my draft.';
+  await call('Input.insertText', {text: original}, page);
+  const point = await js(`(async () => {
+    const location = {origin:'https://mail.google.com', href:'https://mail.google.com/mail/', protocol:'https:'};
+    const operation = (${fieldOperation.toString()});
+    const editor = document.querySelector('#undo-draft');
+    const text = editor.firstChild;
+    getSelection().setBaseAndExtent(text, 12, text, 24);
+    operation('capture', 'undo', location.href);
+    const result = await operation('apply', 'undo', location.href, 'review');
+    if (!result.retained) throw new Error('Draft replacement failed before undo');
+    editor.scrollIntoView({block:'center'});
+    const rect = editor.getBoundingClientRect();
+    return {x:rect.x + 10, y:rect.y + rect.height / 2};
+  })()`);
+  const draft = () => js("document.querySelector('#undo-draft').innerText");
+  assert.equal(await draft(), 'Hello Alex, review my draft.');
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await call('Input.dispatchMouseEvent', {type, ...point, button:'left', clickCount:1}, page);
+  }
+  const key = {key:'z', code:'KeyZ', modifiers:4, windowsVirtualKeyCode:90};
+  await call('Input.dispatchKeyEvent', {...key, type:'rawKeyDown', commands:['undo']}, page);
+  await call('Input.dispatchKeyEvent', {...key, type:'keyUp'}, page);
+  assert.equal(await draft(), original, 'Undo should restore the previous draft, including the original selection');
+  await js("document.querySelector('#undo-draft').remove()");
+}
+
+async function verifyMailReplacement(evaluate) {
+  for (const origin of ['https://mail.google.com', 'https://outlook.office.com']) {
+    const result = await evaluate(`(async () => {
+      const origin = ${JSON.stringify(origin)};
+      const location = {origin, href: origin + '/mail/', protocol: 'https:'};
+      const operation = (${fieldOperation.toString()});
+      const editor = document.createElement('div');
+      editor.contentEditable = 'true';
+      editor.setAttribute('role', 'textbox');
+      editor.setAttribute('aria-multiline', 'true');
+      editor.setAttribute('aria-label', 'Message body');
+      const gmail = origin.includes('google');
+      editor.innerHTML = '<div><b>Hello</b> old words <i>friend</i></div>' +
+        '<div class="gmail_signature" id="Signature">Signature</div>';
+      document.body.append(editor);
+      const original = editor.innerHTML;
+      const events = [];
+      editor.addEventListener('input', event => events.push(event.inputType));
+      function capture(token) {
+        editor.focus();
+        const node = editor.firstChild.childNodes[1];
+        getSelection().setBaseAndExtent(node, 1, node, 10);
+        return operation('capture', token, location.href);
+      }
+      const apply = token => operation('apply', token, location.href, '<new>');
+      capture('stale');
+      getSelection().collapseToEnd();
+      const stale = await apply('stale');
+      const captured = capture('live');
+      const applied = await apply('live');
+      const replay = await apply('live');
+      const after = editor.innerHTML;
+      if (!gmail) {
+        editor.remove();
+        return {original, captured, applied, after, events};
+      }
+      document.execCommand('undo');
+      const restored = editor.innerHTML;
+      const singleEvents = events.slice();
+      editor.innerHTML = original;
+      capture('extra-line');
+      const extraLine = await operation('apply', 'extra-line', location.href, 'New\\nparagraph');
+      const restoredExtra = editor.innerHTML;
+      editor.innerHTML = 'First<div><br></div><div>Middle</div><div>Last</div>' +
+        '<div class="gmail_signature"><b>Signature</b></div>';
+      const paragraphsBefore = editor.innerHTML;
+      getSelection().setBaseAndExtent(editor.firstChild, 0, editor.children[2].firstChild, 4);
+      const paragraphs = operation('capture', 'paragraphs', location.href);
+      const shortened = await operation('apply', 'paragraphs', location.href, 'Shorter <b>\\n\\nEnding');
+      const shortenedHTML = editor.innerHTML;
+      document.execCommand('undo');
+      const paragraphsAfterUndo = editor.innerHTML;
+      editor.innerHTML = '<a href="#">Link text</a><hr><div>Old message</div>';
+      getSelection().selectAllChildren(editor.firstChild);
+      const link = operation('capture', 'link', location.href);
+      getSelection().selectAllChildren(editor.lastChild);
+      const history = operation('capture', 'history', location.href);
+      editor.innerHTML = '<div>Dear Alex,</div><div>First sentence.</div><div>Second sentence.</div>' +
+        '<div class="gmail_signature" id="Signature">Signature</div>';
+      const originalLines = editor.innerHTML;
+      const first = editor.children[1].firstChild;
+      const last = editor.children[2].firstChild;
+      getSelection().setBaseAndExtent(first, 0, last, last.length);
+      const lines = operation('capture', 'lines', location.href);
+      const multiline = await operation('apply', 'lines', location.href, 'New first.\\nNew second.');
+      const rendered = editor.innerText;
+      const markup = editor.innerHTML;
+      document.execCommand('undo');
+      const undone = editor.innerText;
+      editor.remove();
+      return {original, stale, captured, applied, replay, after, restored, singleEvents, extraLine, link, history,
+        restoredExtra, paragraphsBefore, paragraphs, shortened, shortenedHTML, paragraphsAfterUndo,
+        lines, multiline, rendered, undone, originalLines, markup};
+    })()`);
+    if (origin.includes('outlook')) {
+      assert.equal(result.captured.text, 'old words');
+      assert.equal(result.captured.richEdit, undefined);
+      assert.match(result.captured.editIssue, /Outlook editing is paused/);
+      assert.ok(result.applied.error);
+      assert.equal(result.after, result.original);
+      assert.deepEqual(result.events, []);
+      continue;
+    }
+    assert.ok(result.stale.error);
+    assert.equal(result.captured.richEdit, true, origin);
+    assert.equal(result.applied.applied, true, JSON.stringify(result));
+    assert.equal(result.applied.retained, true, JSON.stringify(result));
+    assert.ok(result.replay.error);
+    assert.equal(result.after, result.original.replace('old words', '&lt;new&gt;'));
+    assert.equal(result.restored, result.original);
+    assert.deepEqual(result.singleEvents, ['insertText', 'historyUndo']);
+    assert.ok(result.extraLine.error);
+    assert.equal(result.restoredExtra, result.original);
+    assert.equal(result.paragraphs.text, 'First\n\nMiddle\nLast');
+    assert.equal(result.shortened.retained, true, JSON.stringify([result.paragraphs, result.shortened, result.shortenedText]));
+    assert.equal(result.shortenedHTML, '<div>Shorter &lt;b&gt;</div><div><br></div><div>Ending</div>' +
+      '<div class="gmail_signature"><b>Signature</b></div>');
+    assert.equal(result.paragraphsAfterUndo, result.paragraphsBefore);
+    assert.equal(result.link.richEdit, undefined);
+    assert.equal(result.history.richEdit, undefined);
+    assert.equal(result.lines.richEdit, true, JSON.stringify(result.lines));
+    assert.equal(result.multiline.retained, true, JSON.stringify(result));
+    assert.equal(result.rendered, 'Dear Alex,\nNew first.\nNew second.\nSignature');
+    assert.equal(result.markup, result.originalLines.replace('First sentence.', 'New first.').replace('Second sentence.', 'New second.'));
+    assert.equal(result.undone, 'Dear Alex,\nFirst sentence.\nSecond sentence.\nSignature');
+  }
 }
 
 async function verifyRichEditorDOM(evaluate) {
@@ -636,7 +818,8 @@ async function verifyRichEditorDOM(evaluate) {
     return { full, verified, hidden, selected, switched, crosses, wrapped, beforeWrapped, changed, empty,
       draft, validDraft, transparent, restricted, unknownAutocomplete };
   })()`);
-  assert.deepEqual(result.full, {kind:'Rich editor', rich:true, selected:false, text:'Hello colleague\n\nSecond line', multiline:true});
+  assert.deepEqual(result.full, {kind:'Rich editor', rich:true, selected:false, text:'Hello colleague\n\nSecond line', multiline:true,
+    editIssue:'Select the words to replace for direct editing.'});
   assert.deepEqual(result.verified, {ok:true});
   assert.match(result.hidden.error, /changed/);
   assert.equal(result.selected.text, 'ello coll');
@@ -652,6 +835,7 @@ async function verifyRichEditorDOM(evaluate) {
   assert.match(result.restricted.error, /aria-hidden/);
   assert.ok(result.unknownAutocomplete.error);
   assert.equal(result.empty.text, '');
+  assert.equal(result.empty.richEdit, undefined, 'empty reply with history is copy-only');
 }
 
 async function verifyOutlookAndGenericDOM(evaluate) {

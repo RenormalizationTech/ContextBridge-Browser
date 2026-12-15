@@ -11,7 +11,10 @@ export function fieldOperation(action, token, expectedURL, replacement, excluded
     return null;
   }
   if (window !== window.top || location.href !== expectedURL ||
-      !["http:", "https:"].includes(location.protocol) || document.visibilityState !== "visible") return stale;
+      !["http:", "https:"].includes(location.protocol) || document.visibilityState !== "visible") {
+    if (action === "apply" && previous?.rich && previous.token === token) previous.close();
+    return stale;
+  }
 
   const privateArea = '[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"],[aria-readonly="true"],[readonly],[disabled],[data-private],[data-sensitive]';
   const privateTerms = /pass(?:word|code|phrase)|\b(?:pin|otp|cvv|cvc|ssn|secret|credential|token)\b|one[ -]time|security[ -]code|credit[ -]card|\bcc[ -]/i;
@@ -115,8 +118,9 @@ export function fieldOperation(action, token, expectedURL, replacement, excluded
       }
       return !editor.shadowRoot;
     }
-    const isGmailBody = () => gmail &&
-      editor.matches('[role="textbox"]:is([g_editable="true"],.Am.Al.editable[aria-multiline="true"])');
+    const isGmailBody = () => gmail && editor.matches('[role="textbox"]') &&
+      (editor.matches('[g_editable="true"],.Am.Al.editable[aria-multiline="true"]') ||
+        editor.matches('[aria-multiline="true"][aria-label="Message Body" i]'));
     function editorError() {
       const info = fieldHints(editor, isGmailBody());
       if (info.error) return info.error;
@@ -150,7 +154,9 @@ export function fieldOperation(action, token, expectedURL, replacement, excluded
     const { startContainer, startOffset, endContainer, endOffset } = range;
     const selected = !range.collapsed;
 
-    function read() {
+    function read(rangeToRead = range, checkElement) {
+      const { startContainer, startOffset, endContainer, endOffset } = rangeToRead;
+      const selected = !rangeToRead.collapsed;
       // Some clients insert a reply divider followed by sibling quote nodes.
       // Treat a recognized divider as a cutoff, including everything after it.
       const marker = boundary && editor.querySelector(boundary);
@@ -163,7 +169,7 @@ export function fieldOperation(action, token, expectedURL, replacement, excluded
       if (cutoff) {
         const parent = cutoff.parentNode;
         const index = Array.prototype.indexOf.call(parent.childNodes, cutoff);
-        const end = range.cloneRange();
+        const end = rangeToRead.cloneRange();
         end.collapse(false);
         if (end.comparePoint(parent, index) < 0) throw new Error(selectAuthored);
       }
@@ -184,7 +190,7 @@ export function fieldOperation(action, token, expectedURL, replacement, excluded
         for (const node of parent.childNodes) {
           if (++visited > 6000) throw new Error("The editor format is too complex to capture.");
           if (!selected && node === directBoundary) break;
-          if (selected && !range.intersectsNode(node)) continue;
+          if (selected && !rangeToRead.intersectsNode(node)) continue;
           let part;
           let block = false;
           if (node.nodeType === Node.TEXT_NODE) {
@@ -194,6 +200,7 @@ export function fieldOperation(action, token, expectedURL, replacement, excluded
             if (node.matches(excluded) || !node.matches(`br,${inline},${blocks}`) || !visible(node)) {
               throw new Error(selectAuthored);
             }
+            if (checkElement && !checkElement(node)) throw new Error(selectAuthored);
             block = node.matches(blocks);
             part = node.localName === "br" ? "\n" : textOf(node, depth + 1);
             if (block && part === "\n" && node.childNodes.length === 1 && node.firstChild?.localName === "br") part = "";
@@ -219,12 +226,79 @@ export function fieldOperation(action, token, expectedURL, replacement, excluded
       return text;
     }
 
+    function draftEditIssue() {
+      // Outlook may undo the entire draft after a native insertText replacement.
+      if (outlook) return "Outlook editing is paused because undo can remove the draft. Use Copy suggestion.";
+      if (!selected && text) return "Select the words to replace for direct editing.";
+      if (!gmailBody) return gmail ? "Gmail message body not recognized. Use Copy suggestion." :
+        "This editor supports copying only.";
+      if (document.activeElement !== editor) return "The draft lost focus. Select the text and capture it again.";
+      if (!selected) {
+        // A blank preview can also mean a reply with hidden history. Only insert
+        // into a new, empty body with the caret before its optional placeholder.
+        const body = editor.childNodes.length === 1 && editor.firstChild.matches?.("div,p") ?
+          editor.firstChild : editor;
+        const empty = !body.childNodes.length || (body.childNodes.length === 1 && body.firstChild.localName === "br");
+        if (empty && startContainer === body && startOffset === 0 && (body === editor || !body.matches(excluded))) return null;
+        return "Use Copy suggestion for a draft with a signature, history or other content.";
+      }
+      // Gmail can put the first line directly in the editor and wrap later
+      // lines in sibling divs. Check every crossed block, including blank lines.
+      let firstBlock;
+      function compatibleBlock(node) {
+        if (node.contains(startContainer) && node.contains(endContainer)) return true;
+        if (!node.matches("div,p") || getComputedStyle(node).display !== "block" ||
+            Array.from(node.attributes).some(attr => !["class", "style", "dir"].includes(attr.name))) return false;
+        firstBlock ??= node;
+        return node.parentNode === firstBlock.parentNode && node.localName === firstBlock.localName &&
+          ["class", "style", "dir"].every(name => node.getAttribute(name) === firstBlock.getAttribute(name));
+      }
+
+      const divider = editor.querySelector(`${protectedContent},hr`);
+      if (divider && range.comparePoint(divider.parentNode,
+          Array.prototype.indexOf.call(divider.parentNode.childNodes, divider)) <= 0) {
+        return "Select text above the signature or reply divider.";
+      }
+      try {
+        read(range, node => !node.matches("a,[role],[tabindex],[aria-haspopup],[aria-autocomplete],[draggable=true],[data-mention]") &&
+          (node.matches(blocks) ? compatibleBlock(node) :
+            node.localName === "br" || getComputedStyle(node).display === "inline"));
+      } catch {
+        return "The selection includes a link, control or unsupported formatting. Select plain text.";
+      }
+      try {
+        // Check the preceding authored text and the rest of the endpoint's
+        // text node, so selecting part of an unmarked reply header still fails.
+        const prefix = range.cloneRange();
+        prefix.setStart(editor, 0);
+        if (endContainer.nodeType === Node.TEXT_NODE) prefix.setEnd(endContainer, endContainer.length);
+        read(prefix);
+        return null;
+      } catch {
+        return "The draft contains an unrecognized boundary before or around this selection. Use Copy suggestion.";
+      }
+    }
+
     let text;
     try {
       text = read();
     } catch (error) {
       return { error: error.message };
     }
+    const editIssue = draftEditIssue();
+    const richEdit = !editIssue;
+    // Splitting part of a line can duplicate spaces next to inline formatting.
+    function atLineEdge(node, offset, start) {
+      const length = node.nodeType === Node.TEXT_NODE ? node.length : node.childNodes.length;
+      if (offset !== (start ? 0 : length)) return false;
+      while (node !== editor && !node.matches?.(blocks)) {
+        const sibling = start ? node.previousSibling : node.nextSibling;
+        if (sibling) return sibling.nodeType === Node.ELEMENT_NODE && sibling.matches(`br,${blocks}`);
+        node = node.parentNode;
+      }
+      return true;
+    }
+    const fullLines = richEdit && (!selected || (atLineEdge(startContainer, startOffset, true) && atLineEdge(endContainer, endOffset, false)));
 
     const ancestors = new Set();
     for (let node = editor; node; node = node.parentNode) ancestors.add(node);
@@ -273,7 +347,7 @@ export function fieldOperation(action, token, expectedURL, replacement, excluded
     document.addEventListener("focusin", onFocus, true);
     window.addEventListener("hashchange", close, { once: true });
     window.addEventListener("pagehide", close, { once: true });
-    globalThis[key] = { token, rich: true, close, valid() {
+    function valid() {
       observe(observer.takeRecords());
       const active = document.activeElement;
       if (changed || editorError() || !sameSelection() || isGmailBody() !== gmailBody || isOutlookBody() !== outlookBody ||
@@ -283,8 +357,98 @@ export function fieldOperation(action, token, expectedURL, replacement, excluded
       } catch {
         return false;
       }
-    } };
-    return { kind: "Rich editor", rich: true, selected, text, multiline: true };
+    }
+
+    function apply(replacement) {
+      if (!richEdit || typeof replacement !== "string" || replacement.length > limit || !replacement.isWellFormed() ||
+          !replacement.trim() || replacement === text ||
+          (!fullLines && replacement.includes("\n")) ||
+          /[\u0000-\u0008\u000b-\u001f\u007f]/.test(replacement)) {
+        close();
+        return richEdit ? { error: "The replacement is unsupported by this field." } : stale;
+      }
+      if (!valid() || draftEditIssue()) {
+        close();
+        return stale;
+      }
+
+      const normalize = value => value.replaceAll("\u00a0", " ");
+      const compact = value => value.replace(/\s/g, "");
+      const before = range.cloneRange();
+      before.setStart(editor, 0);
+      before.setEnd(startContainer, startOffset);
+      const after = range.cloneRange();
+      after.setStart(endContainer, endOffset);
+      after.setEnd(editor, editor.childNodes.length);
+      const prefix = normalize(before.toString());
+      const suffix = normalize(after.toString());
+      const rendered = normalize(editor.innerText);
+      const removed = normalize(window.getSelection().toString());
+      const approved = normalize(replacement);
+      // Locate the rendered selection using the non-whitespace prefix. Raw
+      // DOM ranges omit block breaks and can contain unrendered whitespace.
+      let position = 0;
+      let remaining = compact(prefix).length;
+      while (remaining && position < rendered.length) {
+        if (!/\s/.test(rendered[position++])) remaining--;
+      }
+      // Chromium innerText can count a blank div with a br twice. Compare
+      // line runs consistently while also checking every raw text node below.
+      const lines = value => value.replace(/\n+/g, "\n");
+      const view = lines(rendered);
+      const excerpt = lines(removed);
+      const offset = lines(rendered.slice(0, position)).length;
+      const index = view.indexOf(excerpt, offset);
+      if ((selected && !excerpt) || index < 0 || view.slice(offset, index).trim() ||
+          compact(view.slice(0, index)) !== compact(prefix)) {
+        close();
+        return { error: "Could not locate the selection precisely. Copy the suggestion instead." };
+      }
+      const expected = selected ? view.slice(0, index) + approved + view.slice(index + excerpt.length) : approved;
+      const boundaryNode = editor.querySelector(`${protectedContent},hr`);
+      const boundaryMarkup = boundaryNode?.outerHTML;
+      const boundaryParent = boundaryNode?.parentNode;
+      const rawExpected = (prefix + approved + suffix).replaceAll("\n", "");
+
+      let input = false;
+      function onInput(event) {
+        if (event.isTrusted && event.target === editor) input = true;
+      }
+      close(); // Consume before execCommand can dispatch a site event.
+      window.addEventListener("input", onInput, true);
+      try {
+        let inserted;
+        // When Gmail starts with bare text, insertText can pull the following
+        // signature into the last paragraph. Insert literal line blocks in one undo step.
+        if (fullLines && startContainer.parentNode === editor && (text.includes("\n") || replacement.includes("\n"))) {
+          const fragment = document.createElement("div");
+          for (const line of replacement.split("\n")) {
+            const block = document.createElement("div");
+            block.append(line ? document.createTextNode(line) : document.createElement("br"));
+            fragment.append(block);
+          }
+          inserted = document.execCommand("insertHTML", false, fragment.innerHTML);
+        } else {
+          inserted = document.execCommand("insertText", false, replacement);
+        }
+        if (!inserted || !input) {
+          return { error: "The browser could not confirm the edit. Check the draft before retrying." };
+        }
+      } catch {
+        return { error: "The browser could not confirm the edit. Check the draft before retrying." };
+      } finally {
+        window.removeEventListener("input", onInput, true);
+      }
+      return new Promise(resolve => setTimeout(() => {
+        resolve({ applied: true, retained: location.href === expectedURL &&
+          editor.querySelector(`${protectedContent},hr`) === boundaryNode && boundaryNode?.outerHTML === boundaryMarkup &&
+          boundaryNode?.parentNode === boundaryParent &&
+          !editorError() && isGmailBody() && lines(normalize(editor.innerText)) === lines(expected) &&
+          normalize(editor.textContent).replaceAll("\n", "") === rawExpected });
+      }, 0));
+    }
+    globalThis[key] = { token, rich: true, close, valid, apply };
+    return { kind: "Rich editor", rich: true, ...(richEdit ? { richEdit: true, fullLines } : { editIssue }), selected, text, multiline: true };
   }
 
   function capturePageSelection() {
@@ -373,6 +537,7 @@ export function fieldOperation(action, token, expectedURL, replacement, excluded
       multiline: kind !== "Text input" };
   }
 
+  if (action === "apply" && previous?.token === token && previous.rich) return previous.apply(replacement);
   if (previous?.token !== token || !previous.valid()) {
     if (previous?.token === token) previous.close();
     return stale;

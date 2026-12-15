@@ -1,6 +1,6 @@
 # ContextBridge Browser roadmap
 
-**Current position.** The local prototype includes multi-provider Ask, reviewed field suggestions, copy-only rich editor suggestions, and reviewed batch form filling. Supervised Edge checks cover Overleaf diagnostics and recompile, Colab text output and cell execution, and a local workshop form. Remaining work includes a supervised application portal, provider and browser coverage, and public distribution.
+**Current position.** The local prototype includes multi-provider Ask, reviewed field suggestions, reviewed Gmail edits, and reviewed batch form filling. Supervised Edge checks cover Overleaf diagnostics and recompile, Colab text output and cell execution, and a local workshop form. Remaining work includes live draft editing checks, a supervised application portal, provider and browser coverage, and public distribution.
 
 The product goal is to help users decide exactly what to share with an interactive website. **Capture field** and **Suggest edit** work across ordinary inputs, Overleaf TeX, Colab code, and supported rich editors. Review offers **Apply once** for supported writes and **Copy suggestion** for rich editors. The VS Code extension is the reference for CLI launch, sign-in, and chat behavior.
 
@@ -37,8 +37,9 @@ The live editor checks cover one test project and one Drive notebook. Local fixt
 
 1. **Synthetic checks complete.** Chrome and Edge fixtures covered exact selection, quote and signature cutoffs, empty drafts, and stale captures. The panel test verifies that **Copy suggestion** calls the clipboard with the reviewed text.
 2. **Mail capture verified in Gmail on Chrome and Outlook on Edge.** Manual checks covered selected text, suggestions, copying, empty drafts, replies, forwards, signature exclusion and stale captures after switching drafts, changing tabs or modifying text. Gmail replies sometimes required manual selection. Gmail also passed read-only capture of selected received-message text.
-3. **Next — direct editing of selected text.** Retain **Copy suggestion**. Verify surrounding formatting, native undo, autosave after reload and stale-draft rejection on each site before enabling **Apply once** there. Defer insertion into empty drafts and whole-draft replacement until selected text works reliably.
-4. **Remaining coverage.** Check Gmail in Edge, Outlook in Chrome and one additional rich editor. Investigate automatic Gmail reply boundaries. During provider testing, check whether Antigravity and Copilot retain isolated edit sessions. Codex requests ephemeral threads and Claude Code disables session persistence.
+3. **Gmail selected-text editing verified in Chrome and Edge.** Both passed replacement, multiline editing, native undo, surrounding formatting, autosave after reload and stale-draft rejection. Edge also passed the expanded multi-paragraph workflow. Eligible suggestions offer **Apply once** alongside **Copy suggestion**. Check insertion into a blank new draft on live Gmail. Automatic whole-draft captures and empty replies with history remain copy-only.
+   - **Outlook direct editing paused.** In Outlook on both Edge and Chrome, ⌘Z after **Apply once** removed the entire draft. In Edge, ⌘Z after manual paste restored just the replaced words. Standalone editors in both browsers also passed native undo. Investigate how Outlook records programmatic edits before re-enabling direct editing. Require one-step undo, formatting, autosave and stale-draft checks.
+4. **Remaining coverage.** Retest the expanded multi-paragraph layout in Chrome. Verify one additional rich editor. Investigate automatic Gmail reply boundaries. During provider testing, check whether Antigravity and Copilot retain isolated edit sessions. Codex requests ephemeral threads and Claude Code disables session persistence.
 
 ## Architecture
 

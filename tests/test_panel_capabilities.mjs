@@ -91,6 +91,7 @@ function harness(modes) {
       assert.deepEqual(Array.from(target.documentIds), ['fixture']);
       if (args[0] === 'verify') return [{ documentId: 'fixture', result: { ok: !state.fieldStale } }];
       if (args[0] === 'apply') {
+        if (state.fieldStale) return [{documentId:'fixture', result:{error:'Capture it again.'}}];
         (state.applied ??= []).push(args[3]);
         return [{ documentId: 'fixture', result: { applied: true, retained: true } }];
       }
@@ -593,7 +594,39 @@ test('A suggested edit uses a fresh agent connection and leaves Ask history and 
   assert.equal(askPort.sent[1].page.source, 'page');
 });
 
-test('Rich editor suggestions are clipboard-only and a stale editor never reaches a provider', async () => {
+test('Gmail offers Apply and Copy together and consumes each approval once', async () => {
+  const h = harness(['edit', 'edit']);
+  h.tab.url = 'https://mail.google.com/mail/u/0/';
+  h.state.captureField = () => ({kind:'Rich editor', rich:true, richEdit:true, selected:true, text:'Draft\ntext', multiline:true});
+  for (let turn = 0; turn < 2; turn++) {
+    await h.el('#field-capture').events.click();
+    await h.submit(true);
+    assert.equal(h.el('#edit-copy').hidden, false);
+    assert.equal(h.state.applied?.length ?? 0, turn);
+    assert.equal(h.el('#edit-apply').hidden, false);
+    await h.el('#edit-apply').events.click();
+    await h.el('#edit-apply').events.click();
+    assert.equal(h.state.applied.length, turn + 1);
+  }
+});
+
+test('A stale draft keeps the reviewed text available only for copying', async () => {
+  const h = harness(['edit']);
+  h.tab.url = 'https://mail.google.com/mail/u/0/';
+  h.state.captureField = () => ({kind:'Rich editor', rich:true, richEdit:true, selected:true, text:'Draft\ntext', multiline:true});
+  await h.el('#field-capture').events.click();
+  await h.submit(true);
+  h.state.fieldStale = true;
+  await h.el('#edit-apply').events.click();
+  assert.match(h.el('#status').textContent, /Capture it again/);
+  assert.equal(h.el('#edit-review').hidden, false);
+  assert.equal(h.el('#edit-apply').hidden, true);
+  await h.el('#edit-copy').events.click();
+  assert.equal(h.state.copied, 'after\n  text');
+  assert.equal(h.state.applied, undefined);
+});
+
+test('Whole draft suggestions are clipboard-only and a stale editor never reaches a provider', async () => {
   const h = harness(['edit']);
   h.tab.url = 'https://outlook.office.com/mail/inbox';
   h.state.captureField = () => ({kind:'Rich editor', rich:true, selected:false, text:'Authored reply', multiline:true});

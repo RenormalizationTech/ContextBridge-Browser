@@ -49,13 +49,19 @@ In page Ask, reloading on the same origin keeps the conversation and updates the
 
 1. Select the text you wrote and click **Capture field**. For a new empty draft, click inside the body first. If the extension recognizes a quote or signature boundary, it can also capture the text above it. Otherwise, select your own text manually. Check the preview before sending.
 2. Describe the change and press **Enter** or click **Suggest edit**. **Shift+Enter** inserts a line break. To ask a question instead, click **Send to chat**.
-3. Review the proposed replacement. Choose **Copy suggestion** and paste it into the draft, or choose **Discard**. Each suggestion uses a separate provider session and stays out of the panel transcript. Each new rich capture starts a fresh conversation. **Back to page** ends that conversation and preserves the visible transcript.
+3. Review the proposed replacement. Choose **Apply once** where available, **Copy suggestion** for manual paste, or **Discard**. Each suggestion uses a separate provider session and stays out of the panel transcript. Each new rich capture starts a fresh conversation. **Back to page** ends that conversation and preserves the visible transcript.
 
 **Plain fields, Overleaf and Colab.** Focus the field, optionally select text, then click **Capture field**. **Send** shares the previewed text, field type, site origin, question and any attachment. Choose **Suggest edit** to review the original and replacement. **Apply once** rechecks the tab, document and target before writing. **View captured text** reopens the preview after a completed turn.
 
 Plain fields include top-level text and search inputs, textareas, and simple editables with a single text node or no children outside rich composer contexts. The full plain field must fit within 24,000 UTF-16 code units. Field capture blocks frames, shadow-root controls, nested editables, and recognizable private, read-only, or disabled controls. Ordinary page selections touching a field or private region are also blocked.
 
-See the [rich editor rollout](plan.md#rich-editor-rollout) for verified browser combinations and planned direct editing.
+**Outlook drafts.** Choose **Copy suggestion**, select the original passage in Outlook and press **⌘V**. In Edge, **⌘Z** restored the original passage after manual paste. Direct editing is paused because undo after **Apply once** removed the entire draft in both Edge and Chrome.
+
+**Gmail drafts.** **Apply once** replaces the selected text or inserts a suggestion into a blank new draft. Gmail may autosave immediately. If the selection or draft changed, capture it again. Empty replies and drafts with only a signature require manual paste.
+
+For multiline suggestions, select complete paragraphs from the first character through the last punctuation mark. You can include blank lines and change the number of paragraphs. Links, complex formatting, automatic whole-draft captures and unfamiliar editor layouts may only offer copying. The browser inserts plain text and may use the formatting at the start of the selection.
+
+Check that nearby formatting, signatures and quoted messages stay intact. With focus in the draft, press **⌘Z** to confirm undo. Repeat the edit, wait for the site to save, then reopen the draft after a reload to check persistence. See the [rich editor rollout](plan.md#rich-editor-rollout) for live test coverage.
 
 For plain fields, the extension writes literal text and dispatches an input event so controlled fields can update. It checks the value again after the event and its microtasks. Site-specific undo, validation, and later asynchronous changes are controlled by the site. Scripted value changes that restore the exact value and selection without DOM mutations or input events are invisible to the extension.
 

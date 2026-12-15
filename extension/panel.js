@@ -711,16 +711,31 @@ editCopy.addEventListener("click", async () => {
   const current = proposal;
   try {
     await navigator.clipboard.writeText(current.replacement);
-    if (proposal === current) status.textContent = "Copied. Paste the suggestion into the editor.";
+    if (proposal === current) {
+      status.textContent = current.target.selected
+        ? "Copied. Select the original passage in the draft and press ⌘V to replace it."
+        : "Copied. Paste the suggestion into the editor.";
+    }
   } catch {
     if (proposal === current) status.textContent = "Could not copy automatically. Select the suggested text and copy it.";
   }
 });
 
+function draftEditIssue(target, replacement) {
+  if (target.editIssue) return target.editIssue;
+  if (!target.richEdit || (!target.selected && target.text !== "")) return "Review the suggestion before copying it.";
+  if (!replacement.trim()) return "Direct editing requires a nonempty replacement.";
+  if (replacement === target.text) return "The suggestion matches the selected text. No change is needed.";
+  if (target.fullLines === false && replacement.includes("\n")) return "Select complete paragraphs to apply a multiline suggestion.";
+  return null;
+}
+
 editApply.addEventListener("click", async () => {
   const accepted = proposal;
-  if (!accepted || busy || accepted.target.rich || !canSuggest(accepted.target)) return;
+  if (!accepted || busy || accepted.target !== field || !canSuggest(accepted.target)) return;
+  if (accepted.target.rich && draftEditIssue(accepted.target, accepted.replacement)) return;
   const { target, replacement } = accepted;
+  let keepCopy = Boolean(target.rich);
   const attempt = generation;
   applying = true;
   renderBusy(true, false);
@@ -739,6 +754,10 @@ editApply.addEventListener("click", async () => {
       status.textContent = target.colabEdit ? colabMessage(result?.issue ?? "colab_stale") :
         target.overleafEdit && result?.issue ? overleafCaptureMessage(result.issue) :
         result?.error || "The field or page changed. Capture it again.";
+    } else if (target.rich) {
+      keepCopy = !result.retained;
+      status.textContent = result.retained ? "Applied. Check draft autosave in the editor." :
+        "Could not verify the replacement. Check the draft before pasting or retrying.";
     } else {
       status.textContent = result.retained ? "Applied. The field contains the approved text." :
         "The edit was sent. The site changed the field after receiving it.";
@@ -747,7 +766,15 @@ editApply.addEventListener("click", async () => {
     if (attempt === generation) status.textContent = "The field or page changed, or the outcome could not be verified. Check the field before trying again.";
   } finally {
     applying = false;
-    if (attempt === generation) clearField();
+    if (attempt === generation) {
+      clearField();
+      if (keepCopy) {
+        proposal = accepted;
+        editReplacement.textContent = replacement;
+        editApply.hidden = true;
+        editReview.hidden = false;
+      }
+    }
     if (attempt === generation) renderBusy(false);
     else renderFieldControls();
   }
@@ -1122,10 +1149,12 @@ function connect(providerName, isolated) {
           document.querySelector("#original-section").hidden = Boolean(target.rich);
           editOriginal.textContent = target.rich ? "" : target.text;
           editReplacement.textContent = replacement;
-          editApply.hidden = Boolean(target.rich);
+          const issue = target.rich ? draftEditIssue(target, replacement) : null;
+          editApply.hidden = Boolean(issue);
           editCopy.hidden = !target.rich;
           editReview.hidden = false;
-          status.textContent = target.rich ? "Review the suggestion before copying it." : "Review the exact replacement before applying.";
+          status.textContent = issue || (target.rich ? "Review before applying. Gmail may autosave immediately." :
+            "Review the exact replacement before applying.");
         } else if (message.type === "done" && message.status === "completed" && !cancel.disabled) {
           status.textContent = facts ? "The provider returned invalid form matches. Capture the form and try again." :
             "The provider did not return a supported replacement.";
