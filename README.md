@@ -115,16 +115,29 @@ python3 -B tests/smoke.py --sandbox-only
 
 The first two commands run focused unit tests without a CLI login (the second requires Node.js). The third tests macOS confinement with a temporary marker file. A separate opt-in command, `python3 -B tests/smoke.py`, uses your ChatGPT login and sends model requests to exercise Native Messaging, model and effort selection, attachments, streaming, follow-ups, cancellation, and an instruction in page text that asks Codex to read that marker. The smoke tests use temporary directories. Use the same `--codex` and `--auth-file` options as registration if needed. Restrictive parent sandboxes may prevent the macOS sandbox checks from starting.
 
-The browser fixture runs on macOS in a disposable profile with a loopback page and a synthetic Native Messaging host. It covers field capture and editing by default, single-field form edits with `--forms`, and reviewed batch filling with `--batch-forms`. Chrome is the default. To use Edge, pass its absolute executable path after the options. You can also pass an absolute Python path as the second positional argument.
+### Provider and mail verification
+
+Run `node tests/verify_browser.mjs` on macOS to exercise Chrome and Edge with disposable profiles, a local page and a synthetic Native Messaging host. Each suite reports results in the terminal. A failed suite gives the runner a nonzero exit code. The default run uses no provider login or mailbox.
+
+- **Providers** — Codex, Claude Code, Antigravity and Copilot each receive a random selection and a synthetic text file. The picker supplies a test file. The real panel reads it and negotiates the connection. The fixture checks model and effort settings, follow-up context, streaming, cancellation, recovery, provider switches, isolated edits and rejected handshakes.
+- **Mail** — Gmail and Outlook fixtures share checks for selected text, signature and quote exclusion, review, rejection after manual edits and one-time application. Gmail covers blank and cleared drafts, multiline changes and browser undo. Outlook simulates both ignored and handled paste events. Real mailbox autosave, Outlook undo and provider-side history still need live checks.
+
+For signed-in verification, explicitly run `node tests/verify_browser.mjs --live`. This uses the production helper and sends up to **24 synthetic requests** using the installed CLIs and their normal sign-ins. Each combination asks for the two random values, asks for them in reverse order alongside a fresh value from the updated page without reattaching the file, then cancels a long response after streaming starts. It selects an alternative model and effort where available. Inspect the reported settings and failures before recording a live pass. A completed reply that arrives before cancellation does not pass the cancellation check.
+
+### Individual browser suites
+
+Chrome is the default. To use Edge, pass its absolute executable path after the options. You can also pass an absolute Python path as the second positional argument. The default field suite includes mail. The two form modes cover single-field edits and reviewed batch filling.
 
 ```sh
 node tests/field_browser.mjs
+node tests/field_browser.mjs --providers
+node tests/field_browser.mjs --mail
 node tests/field_browser.mjs --forms
 node tests/field_browser.mjs --batch-forms
 node tests/field_browser.mjs --batch-forms '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'
 ```
 
-Add `--live-claude /absolute/path/to/claude` to use the production helper and your existing Claude Code login. The field test sends synthetic field text. The batch-form test sends fictional questions and facts and verifies all six reviewed answers on the local fixture.
+For a single signed-in provider run, use `node tests/field_browser.mjs --live-provider codex` or substitute `claude`, `agy` or `copilot`. `--live-provider` locates the installed CLI automatically. For signed-in field or form tests, supply the executable path with `--live-claude /absolute/path/to/claude` to use the production helper and your existing Claude Code login. The field test sends synthetic field text. The batch-form test sends fictional questions and facts and verifies all six reviewed answers on the local fixture.
 
 The [project-reader notes](native/experimental/PROJECT_READER.md#opt-in-sandbox-fixture-probe) describe a separate opt-in fixture-only sandbox test. The [Copilot Edge probe notes](tests/EDGE_COPILOT_BROWSER.md) record a retired SDK experiment. They describe a different authentication path from the current CLI bridge.
 

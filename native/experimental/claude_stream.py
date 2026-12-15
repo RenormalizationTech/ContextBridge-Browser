@@ -78,6 +78,7 @@ class Stream:
     def __init__(self, expected_session=None, *, read_tools=READ_TOOLS):
         self.expected = _session(expected_session) if expected_session is not None else None
         self.session = None
+        self.allow_init = True
         self.done = False
         self.failed = False
         self.buffer = bytearray()
@@ -135,13 +136,16 @@ class Stream:
             return None
         if after_result:
             raise StreamError('Unexpected event.')
-        if kind == 'system' and message.get('subtype') == 'init' and self.session is None:
+        if kind == 'system' and message.get('subtype') == 'init' and self.allow_init:
             if not self.read_tools and (message.get('tools') or message.get('mcp_servers')):
                 raise StreamError('Unsupported content.')
             session = _session(message.get('session_id'))
+            if self.session is not None and session != self.session:
+                raise StreamError('Session mismatch.')
             if self.expected is not None and session != self.expected:
                 raise StreamError('Session mismatch.')
             self.session = session
+            self.allow_init = False
             return None
         if kind == 'system':
             if message.get('subtype') in ('hook_started','hook_response','hook_progress'):
@@ -171,6 +175,10 @@ class Stream:
                     error.retry_reason=reason if reason in RETRY_REASONS else 'unknown'
                     raise error
                 return None
+            if subtype == 'thinking_tokens' and self.session is not None:
+                if _session(message.get('session_id')) != self.session:
+                    raise StreamError('Session mismatch.')
+                return None  # Usage metadata does not contribute to the reply.
             if subtype == 'status' and message.get('status') == 'requesting' and self.session is not None:
                 if 'session_id' in message and _session(message['session_id']) != self.session:
                     raise StreamError('Session mismatch.')
@@ -180,6 +188,7 @@ class Stream:
                      'task_started', 'task_progress', 'task_notification', 'init')
             error.category = 'system_' + subtype if isinstance(subtype, str) and subtype in known else 'unsupported_system_event'
             raise error
+        self.allow_init = False
         if self.session is not None and 'session_id' in message and _session(message['session_id']) != self.session:
             raise StreamError('Session mismatch.')
         if kind == 'assistant' and message.get('parent_tool_use_id') is None and message.get('error') == 'authentication_failed':
@@ -279,5 +288,7 @@ class Stream:
             raise StreamError('Cannot continue stream.')
         # A trailing record that started before this turn must still be metadata.
         self.trailing_partial = bool(self.buffer)
+        # Some CLI versions repeat the session header before each turn.
+        self.allow_init = True
         self.done = False
         self.output_size = 0

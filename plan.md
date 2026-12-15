@@ -1,13 +1,13 @@
 # ContextBridge Browser roadmap
 
-**Current position.** The local prototype includes multi-provider Ask, reviewed field suggestions, reviewed Gmail edits, and reviewed batch form filling. Supervised Edge checks cover Overleaf diagnostics and recompile, Colab text output and cell execution, and a local workshop form. Remaining work includes live draft editing checks, a supervised application portal, provider and browser coverage, and public distribution.
+**Current position.** The local prototype includes multi-provider Ask, reviewed field suggestions, reviewed Gmail and Outlook edits, and reviewed batch form filling. Supervised Edge checks cover Overleaf diagnostics and recompile, Colab text output and cell execution, and a local workshop form. Remaining work includes live draft editing checks, a supervised application portal, and public distribution.
 
-The product goal is to help users decide exactly what to share with an interactive website. **Capture field** and **Suggest edit** work across ordinary inputs, Overleaf TeX, Colab code, and supported rich editors. Review offers **Apply once** for supported writes and **Copy suggestion** for rich editors. The VS Code extension is the reference for CLI launch, sign-in, and chat behavior.
+The product goal is to help users decide exactly what to share with an interactive website. **Capture field** and **Suggest edit** work across ordinary inputs, Overleaf TeX, Colab code, and supported rich editors. Rich editors offer **Copy suggestion** and, for supported writes, **Apply once**. The VS Code extension is the reference for CLI launch, sign-in, and chat behavior.
 
 ## Roadmap
 
 1. **Read-only foundation (complete).** The Codex demo verifies current-tab capture, streaming, follow-ups and cancel. Explicit text attachments and the first project file picker build on that foundation.
-2. **Multi-provider Ask (verification in progress).** Verify each installed CLI with its native sign-in in Chrome and Edge. Cover streaming, follow-ups, cancellation, model and effort selection, and explicit file context. Check that switching providers starts a fresh session and that a failed provider handshake prevents context transfer. [Verification status](#current-milestone-and-verification)
+2. **Multi-provider Ask (complete).** Verify each installed CLI with its native sign-in in Chrome and Edge. Cover streaming, follow-ups, cancellation, model and effort selection, and explicit file context. Check that switching providers starts a fresh session and that a failed provider handshake prevents context transfer. [Verification status](#current-milestone-and-verification)
 3. **Overleaf.** Ask captures the active TeX file, its selection, or visible structured compiler diagnostics. Suggest edit supports reviewed replacements and a separately approved project recompile. The panel distinguishes fresh errors from a PDF whose compile status is unverified.
 4. **Google Colab.** Ask captures the active code cell, its selection, or its visible plain-text output. Suggest edit supports reviewed replacements and a separately approved run of the captured cell. The panel reports output when execution and output freshness can be verified.
 5. **Online forms and job applications.** Reviewed batch filling is implemented for supported native HTML controls and exercised on a local workshop fixture. It previews questions and supplied facts, shows the source of each proposed value, and allows edits and omissions before Apply. Missing facts and validation failures are surfaced. Verify one real portal under supervision, including portal-specific fields, reviewed uploads, and recognized intermediate steps. The applicant completes attestations and submits the final application directly on the site.
@@ -15,14 +15,17 @@ The product goal is to help users decide exactly what to share with an interacti
 
 ## Current milestone and verification
 
-Close milestone 2 by recording the remaining Chrome and Edge results for each provider. Carry forward verified checks. For the gaps, send a selected excerpt and a text file using **Attach file**, ask a follow-up, then cancel a streaming reply. Use a non-default model and effort where offered. Record the browser, provider, outcome, and any reproducible failure.
+**Local regression coverage.** `node tests/verify_browser.mjs` passed all eight provider combinations and all four mail combinations in Chrome 159 and Edge 159. The disposable profiles use simulated providers and editors. Tests check selection, file context, follow-up continuity, model and effort routing, cancellation and recovery, provider changes, rejected handshakes and separate edit sessions. Shared Gmail and Outlook checks cover review, protected content, stale drafts and one-time application. [Browser test commands](README.md#provider-and-mail-verification)
 
-| Area | Evidence |
+**Milestone 2 closed on 2026-12-15.** The three new signed-in runs in each browser used Chrome 159.0.8154.59 and Edge 159.0.4402.55. Each verified a selection and text attachment, a follow-up recalling both values and reading a new page value, streaming and cancellation. Provider isolation and failed handshakes are covered by local fixtures. Repeat individual checks with `--live-provider` or all four with `node tests/verify_browser.mjs --live`.
+
+| Area | Verification evidence |
 | --- | --- |
-| Codex | Chrome and Edge checks covered page text, selections, streaming, follow-ups, cancellation and explicit attachments. Earlier macOS confinement tests used the optional file-backed login. |
-| Claude Code | Manual browser use returned a correct answer. A signed-in native-helper check confirmed a streamed answer, a rate-limit notification and successful completion. Regression tests cover notifications around completion and follow-up turns. |
-| Antigravity and GitHub Copilot | Manual browser use returned answers. Native-helper checks retrieved the CLI catalogs and opened ACP sessions with a selected model and effort. Earlier Copilot SDK results use a different transport. |
-| Model and effort controls | Chrome panel checks exercised model selection and model-specific effort lists for Claude, Antigravity and Copilot. Codex settings can also change between turns. |
+| Codex | Carried forward from earlier Chrome and Edge checks covering page text, selections, streaming, follow-ups, cancellation and explicit attachments. |
+| Claude Code | Passed both with `opus`, low effort, after handling repeated session headers and thinking-token progress events. |
+| Antigravity | Passed both with `gemini-4-carbon`, low effort. |
+| GitHub Copilot | Passed both with `claude-sonnet-5`, low effort. |
+| Model and effort controls | Chrome and Edge exercised model and effort selection for Claude, Antigravity and Copilot. Codex settings can also change between turns. |
 | File attachments | All four adapters accept the common attachment format. The panel tests cover explicit selection, provider negotiation, and context clearing. |
 
 | Workflow | Browser evidence |
@@ -40,7 +43,8 @@ The live editor checks cover one test project and one Drive notebook. Local fixt
 3. **Gmail selected-text editing verified in Chrome and Edge.** Both passed replacement, multiline editing, native undo, surrounding formatting, autosave after reload and stale-draft rejection. Edge also passed the expanded multi-paragraph workflow and insertion into a new blank Gmail compose window. Eligible suggestions offer **Apply once** alongside **Copy suggestion**. Automatic whole-draft captures and empty replies with history remain copy-only.
    - **Cleared Gmail drafts.** Live capture and insertion passed after clearing an existing draft. Synthetic tests cover blank formatting, nonbreaking spaces and invisible characters.
    - **Outlook replacement and undo.** The user verified that Outlook handled the replacement and one undo restored only the selected text. **Apply once** uses this plain-text paste path. The previous browser insertion method stays disabled because undo could remove the entire draft in both browsers. Confirm formatting, autosave and stale-draft behavior separately and record browser-specific coverage.
-4. **Remaining coverage.** Retest the expanded multi-paragraph layout in Chrome. Verify one additional rich editor. Investigate automatic Gmail reply boundaries. During provider testing, check whether Antigravity and Copilot retain isolated edit sessions. Codex requests ephemeral threads and Claude Code disables session persistence.
+4. **Remaining coverage.** Retest the expanded multi-paragraph layout in Chrome. Verify one additional rich editor. Investigate automatic Gmail reply boundaries.
+5. **History retention.** Check whether Antigravity and Copilot retain isolated edit sessions. Codex requests ephemeral threads and Claude Code disables session persistence.
 
 ## Architecture
 

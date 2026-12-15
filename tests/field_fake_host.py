@@ -1,5 +1,6 @@
 """Native Messaging fixture for field tests. Uses the real request validator."""
 import json
+import os
 from pathlib import Path
 import struct
 import sys
@@ -38,10 +39,56 @@ FACT_LABELS = {
 }
 
 
+matrix = "--providers" in sys.argv
+provider = "codex"
 turn = 0
 while header := sys.stdin.buffer.read(4):
     request = json.loads(sys.stdin.buffer.read(struct.unpack("=I", header)[0]))
     kind = request["type"]
+    if matrix:
+        if kind == "select_provider":
+            provider = request["provider"]
+        if kind not in ("capabilities", "models"):
+            with log.open("a") as stream:
+                stream.write(json.dumps({"connection": os.getpid(), "provider": provider, **request}) + "\n")
+        reject = log.with_suffix(".reject")
+        if kind in ("hello", "select_provider") and reject.exists():
+            reject.unlink()
+            send(type="capabilities" if kind == "hello" else "provider_selected", protocol="obsolete")
+            continue
+        if kind == "models":
+            name = request.get("provider", "codex")
+            send(type="models", defaultModel="basic", models=[
+                dict(id="basic", label="Basic", efforts=["low"], defaultEffort="low"),
+                dict(id=name + "-plus", label="Plus", efforts=["medium", "high"], defaultEffort="medium"),
+            ])
+            break
+        if kind == "cancel":
+            send(type="done", status="interrupted")
+            continue
+        if kind == "ask":
+            payload = json.loads(question_input(request))
+            turn += 1
+            if payload["question"].startswith("Propose replacement"):
+                answer = '{"replacement":"Reviewed text"}'
+            elif payload["question"] == "Check recovery after cancellation":
+                answer = "Recovered"
+            elif turn == 1:
+                passage = payload["page"]["text"]
+                attachment = payload["attachment"]["text"]
+                answer = passage + " " + attachment
+            elif turn == 2:
+                code = payload["page"]["text"].split("Follow-up page: ")[1].split()[0]
+                answer = attachment + " " + passage + " " + code
+            elif turn == 3:
+                send(type="delta", text="Streaming")
+                continue  # Wait for the panel's cancel frame.
+            else:
+                raise AssertionError("Unexpected provider fixture turn")
+            send(type="delta", text=answer[:4])
+            send(type="delta", text=answer[4:])
+            send(type="done", status="completed")
+            continue
     if kind == "models":
         send(type="models", defaultModel="fixture", models=[])
         break

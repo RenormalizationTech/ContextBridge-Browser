@@ -23,6 +23,29 @@ def result(s=ID):return {'type':'result','subtype':'success','is_error':False,'s
 def delta(text):return {'type':'stream_event','event':{'type':'content_block_delta','delta':{'type':'text_delta','text':text}}}
 
 class ClaudeStreamTests(unittest.TestCase):
+    def test_thinking_token_metadata_is_session_bound_and_never_rendered(self):
+        parser = Stream(read_tools=())
+        notice = {'type':'system', 'subtype':'thinking_tokens', 'session_id':ID}
+        self.assertEqual(parser.feed(line(init()) + line(notice) + line(delta('answer'))),
+                         [{'type':'delta', 'text':'answer'}])
+        with self.assertRaises(StreamError):
+            parser.feed(line(dict(notice, session_id=OTHER)))
+
+    def test_followup_accepts_one_same_session_header_before_content(self):
+        def followup():
+            parser = Stream(read_tools=())
+            parser.feed(line(init()) + line(result()))
+            parser.next_turn()
+            return parser
+
+        parser = followup()
+        self.assertEqual(parser.feed(line(init()) + line(delta('again')) + line(result())),
+                         [{'type':'delta', 'text':'again'}, {'type':'done'}])
+        for events in ([init(OTHER)], [init(), init()], [delta('early'), init()],
+                       [dict(init(), tools=['Read'])], [dict(init(), mcp_servers=['server'])]):
+            with self.subTest(events=events), self.assertRaises(StreamError):
+                followup().feed(b''.join(map(line, events)))
+
     def test_read_tool_lifecycle_and_unexpected_tools_fail_closed(self):
         parser=Stream();parser.feed(line(init()))
         for tool in ('Read','Grep','Glob'):
