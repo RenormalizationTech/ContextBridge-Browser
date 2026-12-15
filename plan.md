@@ -36,8 +36,9 @@ The live editor checks cover one test project and one Drive notebook. Local fixt
 ## Rich editor rollout
 
 1. **Synthetic checks complete.** Chrome and Edge fixtures covered exact selection, quote and signature cutoffs, empty drafts, and stale captures. The panel test verifies that **Copy suggestion** calls the clipboard with the reviewed text.
-2. With test drafts and authorized accounts, verify read-only capture in Gmail, Outlook, and one other rich editor. Check previewed text in clean drafts, replies and forwards with sibling quote content, signatures, empty drafts, and multiple open drafts. Confirm tab and focus changes invalidate captures. Check that selected authored text works when no reliable whole-draft boundary is present.
-3. Prototype direct Apply for selected text only. Verify that replacement preserves surrounding formatting, site undo restores the original selection text, and normal draft autosave persists the expected result after reload. Repeat on each supported editor before exposing Apply there.
+2. **Mail capture verified in Gmail on Chrome and Outlook on Edge.** Manual checks covered selected text, suggestions, copying, empty drafts, replies, forwards, signature exclusion and stale captures after switching drafts, changing tabs or modifying text. Gmail replies sometimes required manual selection. Gmail also passed read-only capture of selected received-message text.
+3. **Next — direct editing of selected text.** Retain **Copy suggestion**. Verify surrounding formatting, native undo, autosave after reload and stale-draft rejection on each site before enabling **Apply once** there. Defer insertion into empty drafts and whole-draft replacement until selected text works reliably.
+4. **Remaining coverage.** Check Gmail in Edge, Outlook in Chrome and one additional rich editor. Investigate automatic Gmail reply boundaries. During provider testing, check whether Antigravity and Copilot retain isolated edit sessions. Codex requests ephemeral threads and Claude Code disables session persistence.
 
 ## Architecture
 

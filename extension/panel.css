@@ -26,7 +26,7 @@ textarea, button { color: inherit; font: inherit; border: 1px solid var(--line);
 #local-access { color: var(--accent); }
 textarea { width: 100%; padding: 8px; resize: vertical; }
 button { background: transparent; padding: 6px 11px; white-space: nowrap; cursor: pointer; }
-#send { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+.controls button[aria-keyshortcuts] { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
 button:disabled { opacity: .55; cursor: default; }
 #model-settings { margin-bottom: 6px; font-size: 12px; }
 #model-settings summary { width: fit-content; cursor: pointer; }

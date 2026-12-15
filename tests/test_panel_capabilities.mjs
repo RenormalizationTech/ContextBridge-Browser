@@ -599,7 +599,16 @@ test('Rich editor suggestions are clipboard-only and a stale editor never reache
   h.state.captureField = () => ({kind:'Rich editor', rich:true, selected:false, text:'Authored reply', multiline:true});
   await h.el('#field-capture').events.click();
   assert.equal(h.el('#context-text').textContent, 'Authored reply');
-  await h.submit(true);
+  assert.equal(h.el('#send').textContent, 'Send to chat');
+  assert.match(h.el('#shortcuts').textContent, /Enter to suggest an edit/);
+  const form = h.el('#composer');
+  form.requestSubmit = submitter => form.events.submit({submitter, preventDefault() {}});
+  h.el('#question').value = 'Make it concise';
+  h.el('#question').events.keydown({key:'Enter', preventDefault() {}});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.el('#original-section').hidden, true);
+  assert.equal(h.el('#edit-original').textContent, '');
+  assert.equal(h.el('#edit-replacement').textContent, 'after\n  text');
   assert.equal(h.el('#edit-apply').hidden, true);
   assert.equal(h.el('#edit-copy').hidden, false);
   await h.el('#edit-apply').events.click();

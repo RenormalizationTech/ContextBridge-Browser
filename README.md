@@ -43,13 +43,19 @@ In page Ask, reloading on the same origin keeps the conversation and updates the
 
 ## Ask about a field or suggest an edit
 
-1. Focus a field on the page and optionally select text inside it. Click **Capture field** to preview the text, including an empty field. **Send** shares the previewed text, a generic field type, the site origin, your question, and any attached file. If capture is blocked, capture a supported field or click **Back to page** to use page context explicitly.
-2. To request a replacement, describe the change and click **Suggest edit**. This uses a separate provider conversation and includes the captured text, your instruction, and any attached file.
-3. Review the original and replacement. **Apply once** is available for supported plain fields, Overleaf TeX, and Colab code. It rechecks the active tab, document, and target state before writing. Rich editors offer **Copy suggestion** for pasting in the site's editor. **Discard** clears the suggestion. **View captured text** reopens the preview after a completed turn.
+**Received messages and other page text.** Highlight a passage to preview it in **Selection**. **Send** asks about the current selection. To keep the exact passage for review, click **Capture field**. If the selection changes before sending, capture it again. **Back to page** restores automatic previews.
+
+**Drafts in Gmail and Outlook**
+
+1. Select the text you wrote and click **Capture field**. For a new empty draft, click inside the body first. If the extension recognizes a quote or signature boundary, it can also capture the text above it. Otherwise, select your own text manually. Check the preview before sending.
+2. Describe the change and press **Enter** or click **Suggest edit**. **Shift+Enter** inserts a line break. To ask a question instead, click **Send to chat**.
+3. Review the proposed replacement. Choose **Copy suggestion** and paste it into the draft, or choose **Discard**. Each suggestion uses a separate provider session and stays out of the panel transcript. Each new rich capture starts a fresh conversation. **Back to page** ends that conversation and preserves the visible transcript.
+
+**Plain fields, Overleaf and Colab.** Focus the field, optionally select text, then click **Capture field**. **Send** shares the previewed text, field type, site origin, question and any attachment. Choose **Suggest edit** to review the original and replacement. **Apply once** rechecks the tab, document and target before writing. **View captured text** reopens the preview after a completed turn.
 
 Plain fields include top-level text and search inputs, textareas, and simple editables with a single text node or no children outside rich composer contexts. The full plain field must fit within 24,000 UTF-16 code units. Field capture blocks frames, shadow-root controls, nested editables, and recognizable private, read-only, or disabled controls. Ordinary page selections touching a field or private region are also blocked.
 
-For a rich editor, select the text you wrote and capture it from the focused editor. The extension can also preview an empty draft or capture the text before a recognized Gmail or Outlook quote or signature marker. A nonempty draft without a recognized boundary requires a selection. Capture blocks selections that cross recognized boundaries. Review the preview before sending, since sites expose different markup. Each rich capture starts a fresh provider conversation. **Back to page** preserves the visible transcript and ends that conversation. Gmail and Outlook capture has been tested with synthetic markup. Live capture and direct rich-editor writes are pending verification. [Rich editor rollout](plan.md#rich-editor-rollout)
+See the [rich editor rollout](plan.md#rich-editor-rollout) for verified browser combinations and planned direct editing.
 
 For plain fields, the extension writes literal text and dispatches an input event so controlled fields can update. It checks the value again after the event and its microtasks. Site-specific undo, validation, and later asynchronous changes are controlled by the site. Scripted value changes that restore the exact value and selection without DOM mutations or input events are invisible to the extension.
 
@@ -85,11 +91,13 @@ In Ask, open **Logs and output files** and select **All logs**. Capture the acti
 
 | Workflow | Observed result |
 | --- | --- |
+| Gmail in Chrome | Selected draft text, empty drafts, reply and forward boundaries, copy suggestions and received-message selections. Replies sometimes required manual selection. |
+| Outlook in Edge | Draft capture, suggestions, copying, quote and signature exclusion, and stale capture checks. |
 | Colab | Captured the code cell and its text output. An approved `print("Hello, world!")` run reported completion and displayed `Hello, world!`. |
 | Overleaf | Captured full and selected `main.tex` source and visible diagnostics. An approved recompile reported three compile errors, matching Overleaf’s own announcement. |
 | Local workshop form | Synthetic providers passed the reviewed batch-fill fixture in Chrome and Edge. Claude Code in Edge matched fictional facts and filled six reviewed answers. The fixture recorded zero submission attempts. |
 
-The live editor checks used Edge with one Overleaf project and one Colab Drive notebook. The local fixtures exercise stale approvals, unchanged output or logs, unavailable status signals, and rich-editor capture with synthetic Gmail and Outlook markup.
+The Overleaf and Colab checks used Edge with one Overleaf project and one Colab Drive notebook. The local fixtures exercise stale approvals, unchanged output or logs, unavailable status signals, and rich-editor capture with synthetic Gmail and Outlook markup.
 
 ## Verify locally
 

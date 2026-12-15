@@ -1,6 +1,6 @@
 // Runs in the top-level document's isolated world. The capability retains a DOM
 // reference locally. The panel and provider never supply a selector.
-export function fieldOperation(action, token, expectedURL, replacement) {
+export function fieldOperation(action, token, expectedURL, replacement, excludedPageFields) {
   const key = "contextBridgeField";
   const limit = 24000;
   const stale = { error: "The field or page changed. Capture it again." };
@@ -15,17 +15,27 @@ export function fieldOperation(action, token, expectedURL, replacement) {
 
   const privateArea = '[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"],[aria-readonly="true"],[readonly],[disabled],[data-private],[data-sensitive]';
   const privateTerms = /pass(?:word|code|phrase)|\b(?:pin|otp|cvv|cvc|ssn|secret|credential|token)\b|one[ -]time|security[ -]code|credit[ -]card|\bcc[ -]/i;
-  function visible(element) {
+  function visible(element, allowVisibilityOverride = false) {
     const style = getComputedStyle(element);
-    return style.display !== "none" && style.visibility === "visible" &&
+    return style.display !== "none" && (style.visibility === "visible" ||
+      (allowVisibilityOverride && style.visibility === "hidden")) &&
       style.opacity !== "0" && style.contentVisibility !== "hidden" && (!style.webkitTextSecurity || style.webkitTextSecurity === "none");
   }
 
-  function fieldHints(element) {
-    if (!element || element.getRootNode() !== document || !element.isConnected ||
-        element.closest(privateArea) || !element.getClientRects().length) return null;
+  function fieldHints(element, gmailDraft = false) {
+    if (!element || element.getRootNode() !== document || !element.isConnected)
+      return { error: "The field was removed. Select the draft text again." };
+    const restricted = element.closest(privateArea);
+    if (restricted) {
+      const marker = privateArea.split(",").find(selector => restricted.matches(selector));
+      return { error: `Capture blocked by ${marker} on the ${restricted === element ? "field" : "containing element"}.` };
+    }
+    if (!element.getClientRects().length) return { error: "The field has no visible layout. Expand the draft and retry." };
     for (let node = element; node; node = node.parentElement) {
-      if (!visible(node)) return null;
+      // A visible composer can override visibility:hidden on a layout wrapper.
+      if (!visible(node, gmailDraft && node !== element)) {
+        return { error: node === element ? "The field is hidden or masked." : "A containing element hides or masks the field." };
+      }
     }
     const nativeLabels = Array.from(element.labels ?? [], label => label.textContent);
     const labelledBy = [];
@@ -38,12 +48,13 @@ export function fieldOperation(action, token, expectedURL, replacement) {
     const name = element.getAttribute("name");
     const hints = [element.id, name, placeholder, ariaLabel, element.getAttribute("aria-placeholder"), title,
       ...labelledBy, ...nativeLabels];
-    if (privateTerms.test(hints.join(" ").replace(/[_-]/g, " "))) return null;
+    if (privateTerms.test(hints.join(" ").replace(/[_-]/g, " "))) return { error: "The field name or label indicates sensitive information." };
     const completion = (element.getAttribute("autocomplete") ?? "").trim().toLowerCase();
     const formCompletion = ((element.form ?? element.closest("form"))?.getAttribute("autocomplete") ?? "").trim().toLowerCase();
     const benignCompletion = ["", "on", "off", "name", "given-name", "additional-name",
       "family-name", "honorific-prefix", "honorific-suffix", "organization", "organization-title"];
-    if (![completion, formCompletion].every(value => benignCompletion.includes(value))) return null;
+    if (!benignCompletion.includes(completion)) return { error: "The field has an unsupported autocomplete setting." };
+    if (!benignCompletion.includes(formCompletion)) return { error: "The enclosing form has an unsupported autocomplete setting." };
     return { labels: [labelledBy.join(" "), ariaLabel, nativeLabels.join(" "), title, placeholder, name], hints };
   }
 
@@ -63,7 +74,7 @@ export function fieldOperation(action, token, expectedURL, replacement) {
 
   function describe(element) {
     const info = fieldHints(element);
-    if (!info || ((gmail || outlook) && info.hints.some(value => recipientHint.test(value?.trim() ?? "")))) return null;
+    if (info.error || ((gmail || outlook) && info.hints.some(value => recipientHint.test(value?.trim() ?? "")))) return null;
     const label = info.labels
       .map(value => value?.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim())
       .find(Boolean)?.slice(0, 120).toWellFormed() ?? "Unlabelled field";
@@ -86,7 +97,6 @@ export function fieldOperation(action, token, expectedURL, replacement) {
   }
 
   function captureRich(editor) {
-    const blockedEditor = { error: "Focus a supported text input or a visible, writable rich editor in the page, then capture again." };
     const selectAuthored = "Select text you wrote in the editor, outside quoted history, signatures, and other controls.";
     const protectedContent = 'blockquote,[type=cite],[data-quote],[data-signature],.gmail_quote,.gmail_quote_container,' +
       '.gmail_extra,.gmail_attr,.gmail_signature,[data-smartmail="gmail_signature"],#divRplyFwdMsg,#appendonsend,#Signature';
@@ -105,20 +115,28 @@ export function fieldOperation(action, token, expectedURL, replacement) {
       }
       return !editor.shadowRoot;
     }
-    const supported = () => {
-      const info = fieldHints(editor);
-      return info && editor instanceof HTMLElement && !editor.localName.includes("-") && !editor.shadowRoot &&
-        ["true", "plaintext-only"].includes(editor.contentEditable) &&
-        editor.isContentEditable && !editor.parentElement?.closest("[contenteditable], [role=textbox], [role=combobox]") &&
-        !editor.matches('[role]:not([role="textbox"]), [aria-autocomplete]:not([aria-autocomplete="none"])') &&
-        !editor.closest(protectedContent) && !editor.querySelector('[contenteditable]:not([contenteditable="false"])') &&
-        !info.hints.some(value => recipientHint.test(value?.trim() ?? ""));
-    };
-    if (!supported() || !focusBelongs(document.activeElement) || !range || !editor.contains(range.startContainer) ||
-        !editor.contains(range.endContainer)) return blockedEditor;
-
     const isGmailBody = () => gmail &&
       editor.matches('[role="textbox"]:is([g_editable="true"],.Am.Al.editable[aria-multiline="true"])');
+    function editorError() {
+      const info = fieldHints(editor, isGmailBody());
+      if (info.error) return info.error;
+      if (!(editor instanceof HTMLElement) || editor.localName.includes("-") || editor.shadowRoot ||
+          !["true", "plaintext-only"].includes(editor.contentEditable) || !editor.isContentEditable ||
+          editor.matches('[role]:not([role="textbox"])')) return "This editor type is unsupported.";
+      if (editor.parentElement?.closest("[contenteditable], [role=textbox], [role=combobox]") ||
+          editor.querySelector('[contenteditable]:not([contenteditable="false"])')) return "Nested editors are unsupported.";
+      if (editor.closest(protectedContent)) return selectAuthored;
+      if (info.hints.some(value => recipientHint.test(value?.trim() ?? ""))) return "Select the message body outside recipient fields.";
+      // Gmail can offer completions inside the multiline message body.
+      if (editor.matches('[aria-autocomplete]:not([aria-autocomplete="none"])') &&
+          !(isGmailBody() && editor.matches('[aria-multiline="true"]'))) return "Select the message body outside autocomplete fields.";
+      return null;
+    }
+    const error = editorError();
+    if (error) return { error };
+    if (!focusBelongs(document.activeElement) || !range || !editor.contains(range.startContainer) ||
+        !editor.contains(range.endContainer)) return { error: "The selection lost focus. Leave the panel open, reselect the draft text, then click Capture field." };
+
     const isOutlookBody = () => outlook && editor.matches('[role="textbox"][aria-multiline="true"]') &&
       /^message body(?:$|[,:.])/i.test(editor.getAttribute("aria-label") ?? "");
     const gmailBody = isGmailBody();
@@ -258,7 +276,7 @@ export function fieldOperation(action, token, expectedURL, replacement) {
     globalThis[key] = { token, rich: true, close, valid() {
       observe(observer.takeRecords());
       const active = document.activeElement;
-      if (changed || !supported() || !sameSelection() || isGmailBody() !== gmailBody || isOutlookBody() !== outlookBody ||
+      if (changed || editorError() || !sameSelection() || isGmailBody() !== gmailBody || isOutlookBody() !== outlookBody ||
           (!focusBelongs(active) && (document.hasFocus() || active !== document.body))) return false;
       try {
         return read() === text;
@@ -269,13 +287,42 @@ export function fieldOperation(action, token, expectedURL, replacement) {
     return { kind: "Rich editor", rich: true, selected, text, multiline: true };
   }
 
+  function capturePageSelection() {
+    const selection = getSelection();
+    if (!excludedPageFields || selection?.rangeCount !== 1 || selection.isCollapsed) return blocked;
+    const {startContainer, startOffset, endContainer, endOffset} = selection.getRangeAt(0);
+    function readSelection() {
+      const current = getSelection();
+      if (current?.rangeCount !== 1 || current.isCollapsed) return null;
+      const range = current.getRangeAt(0);
+      if (range.startContainer !== startContainer || range.startOffset !== startOffset ||
+          range.endContainer !== endContainer || range.endOffset !== endOffset) return null;
+      for (const node of document.querySelectorAll(excludedPageFields)) {
+        if (range.intersectsNode(node)) return null;
+      }
+      return current.toString().trim().toWellFormed();
+    }
+    const text = readSelection();
+    if (!text) return blocked;
+    if (text.length > limit) return { error: "Select a shorter passage of up to 24,000 characters." };
+    globalThis[key] = {
+      token, pageSelection: true,
+      valid() { return readSelection() === text; },
+      close() { if (globalThis[key] === this) delete globalThis[key]; },
+    };
+    return { kind: "Selection", pageSelection: true, text };
+  }
+
   if (action === "capture") {
     previous?.close();
     const element = document.activeElement;
     const editableRoot = element?.isContentEditable && element.closest("[contenteditable]");
     if (isRichEditable(editableRoot)) return captureRich(editableRoot);
     const field = describe(element);
-    if (!field) return blocked;
+    if (!field) {
+      if (editableRoot || element?.matches("input,textarea,select")) return blocked;
+      return capturePageSelection();
+    }
     if (field.value.length > limit || !field.value.isWellFormed() || field.value.includes("\r")) {
       return { error: "The field exceeds the 24,000-character limit or contains unsupported text." };
     }
@@ -331,7 +378,7 @@ export function fieldOperation(action, token, expectedURL, replacement) {
     return stale;
   }
   if (action === "verify") return { ok: true };
-  if (action !== "apply" || previous.rich) return stale;
+  if (action !== "apply" || previous.rich || previous.pageSelection) return stale;
   const { element, field, selected } = previous;
   previous.close(); // Consume before any write or site event, including a failed apply.
   if (typeof replacement !== "string" || replacement.length > limit || !replacement.isWellFormed() ||

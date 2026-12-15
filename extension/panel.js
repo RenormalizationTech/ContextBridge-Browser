@@ -132,7 +132,7 @@ function siteProfile(target) {
 }
 
 function canSuggest(target) {
-  return target && !target.formCapture && !target.siteContext &&
+  return target && !target.pageSelection && !target.formCapture && !target.siteContext &&
     (!target.colab || target.colabEdit) && (!target.overleaf || target.overleafEdit);
 }
 
@@ -165,9 +165,18 @@ function renderFieldControls() {
   for (const {include, answer} of formProposal?.rows ?? []) include.disabled = answer.disabled = busy;
   questionLabel.hidden = question.hidden = send.hidden = batch;
   question.required = !batch;
-  document.querySelector("#shortcuts").hidden = batch;
+  const shortcuts = document.querySelector("#shortcuts");
+  const editingDraft = Boolean(field?.rich);
+  shortcuts.hidden = batch || Boolean(proposal) || Boolean(siteApproval);
+  shortcuts.textContent = editingDraft ? "Enter to suggest an edit · Shift+Enter for a new line" : "Enter to send · Shift+Enter for a new line";
+  const keys = "Enter Meta+Enter Control+Enter";
+  send.ariaKeyShortcuts = editingDraft ? null : keys;
+  suggestEdit.ariaKeyShortcuts = editingDraft ? keys : null;
+  send.textContent = editingDraft ? "Send to chat" : "Send";
+  question.placeholder = editingDraft ? "How should the draft change?" : "What would you like to know?";
   fileControls.hidden = batch || Boolean(proposal) || Boolean(siteApproval);
-  questionLabel.textContent = canSuggest(field) ? "Ask about this field or describe an edit" : fieldOnly ? "Ask about this context" : "Ask about this page";
+  questionLabel.textContent = editingDraft ? "Describe an edit or ask a question" :
+    canSuggest(field) ? "Ask about this field or describe an edit" : fieldOnly ? "Ask about this context" : "Ask about this page";
   send.title = `Share your question, current context, and any attached file with ${providerLabel(provider.value)}`;
 }
 
@@ -175,7 +184,7 @@ async function fieldScript(action, target, replacement) {
   const [result] = await chrome.scripting.executeScript({
     target: { tabId: target.tabId, ...(target.documentId ? { documentIds: [target.documentId] } : {}) },
     func: fieldOperation,
-    args: [action, target.token, target.url, replacement ?? null],
+    args: [action, target.token, target.url, replacement ?? null, excludedPageFields],
   });
   return result;
 }
@@ -492,7 +501,7 @@ fieldCapture.addEventListener("click", async () => {
       overleaf ? (result.anchor !== result.head ? "Overleaf TeX selection" : "Overleaf TeX file") :
       result.kind + (result.selected ? " selection" : "");
     const label = colab ? "" : overleaf ? result.name : result.label;
-    const page = { source: "field", title, origin: originOf(tab.url), text: result.text };
+    const page = { source: result.pageSelection ? "selection" : "field", title, origin: originOf(tab.url), text: result.text };
     field = colab ? { ...captured, colabSnapshot: result, text: result.text, multiline: true, page } :
       overleaf ? { ...target, documentId, overleaf: result, label, text: result.text, multiline: true, page } :
       { ...captured, ...result, page };
@@ -1107,9 +1116,11 @@ function connect(providerName, isolated) {
         } else if (replacement !== undefined) {
           proposal = { target, replacement, provider: providerName };
           const label = target.label || target.page.title;
-          editTarget.textContent = target.rich ? `Suggestion from ${providerLabel(providerName)} for the captured rich editor.` :
+          editTarget.hidden = Boolean(target.rich);
+          editTarget.textContent = target.rich ? "" :
             `Apply the replacement from ${providerLabel(providerName)} to ${label} on ${target.page.origin}. The site can receive the text immediately.`;
-          editOriginal.textContent = target.text;
+          document.querySelector("#original-section").hidden = Boolean(target.rich);
+          editOriginal.textContent = target.rich ? "" : target.text;
           editReplacement.textContent = replacement;
           editApply.hidden = Boolean(target.rich);
           editCopy.hidden = !target.rich;
@@ -1345,7 +1356,8 @@ question.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" || event.shiftKey || event.altKey ||
       event.isComposing || event.keyCode === 229) return;
   event.preventDefault();
-  if (!event.repeat && !busy) form.requestSubmit();
+  const action = field?.rich ? suggestEdit : send;
+  if (!event.repeat && !busy && !action.disabled && !action.hidden) form.requestSubmit(action);
 });
 
 cancel.addEventListener("click", () => {

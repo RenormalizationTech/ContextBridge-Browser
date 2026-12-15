@@ -248,6 +248,8 @@ try {
   } else {
     await submit('ordinary Ask');
     await status(/Answer complete/);
+    await verifyRichEditorDOM(js);
+    console.log(`${product}: Gmail draft selection checks passed.`);
     const [pageAsk] = await logs();
     assert.match(pageAsk.page.text, /Neighbor text/);
     assert.doesNotMatch(pageAsk.page.text, /private (password|code|editable) fixture|selected line/);
@@ -268,6 +270,28 @@ try {
     await submit('blocked page selection');
     await status(/selection touches a field or private area/i);
     assert.equal((await logs()).length, 2);
+    const captureSelection = async () => {
+      await click('#field-capture');
+      await wait(() => ui('!document.querySelector("#field-capture").disabled'), 'selection capture');
+    };
+    await captureSelection();
+    assert.equal(await ui('document.querySelector("#send").disabled'), true);
+    await selectText('neighbor');
+    await captureSelection();
+    const passage = await js('document.querySelector("#neighbor").textContent');
+    assert.equal(await text('#context-text'), passage);
+    assert.equal(await shown('#suggest-edit'), false);
+    await submit('summarize received text');
+    await status(/Answer complete/);
+    const received = (await logs()).at(-1).page;
+    assert.equal(received.source, 'selection');
+    assert.equal(received.text, passage);
+    await selectText('ordinary-button');
+    await submit('stale selection');
+    await status(/changed/i);
+    assert.equal((await logs()).length, 3);
+    await click('#field-clear');
+    console.log(`${product}: read-only selection capture and stale selection checks passed.`);
     await js('getSelection().removeAllRanges()');
 
     for (const id of ['password', 'otp', 'rich', 'private', 'readonly']) {
@@ -276,10 +300,10 @@ try {
       assert.equal(await ui('document.querySelector("#send").disabled'), true);
       await ui('document.querySelector("#composer").dispatchEvent(new Event("submit", {cancelable:true}))');
     }
-    assert.equal((await logs()).length, 2);
+    assert.equal((await logs()).length, 3);
 
     const transcriptSize = () => ui('document.querySelector("#transcript").children.length');
-    assert.equal(await transcriptSize(), 4);
+    assert.equal(await transcriptSize(), 6);
     await capture('empty');
     assert.equal(await text('#context-text'), '');
     await submit('empty field');
@@ -298,31 +322,32 @@ try {
     await capture('field', [13, 26]);
     assert.equal(await text('#context-text'), 'selected line');
     assert.match(await text('#context-source'), /Project description/);
-    // A physical panel click transfers focus to the panel without losing the page's field identity.
-    assert.equal(await ui('document.hasFocus()'), true);
-    assert.equal(await js('document.hasFocus()'), false);
+    // Chromium can report both documents focused. Check the actual input targets.
+    await click('#question');
+    assert.equal(await ui('document.hasFocus() && document.activeElement.id'), 'question');
+    assert.equal(await js('document.activeElement.id'), 'field');
     await submit('field Ask');
     await status(/Answer complete/);
     assert.deepEqual((await logs()).at(-1).page, {
       source: 'field', title: 'Textarea selection', origin: new URL(url).origin, text: 'selected line',
     });
 
-    assert.equal(await transcriptSize(), 8);
+    assert.equal(await transcriptSize(), 10);
     await click('#field-clear');
-    assert.equal(await transcriptSize(), 8);
+    assert.equal(await transcriptSize(), 10);
     await submit('page follow-up');
     await status(/Answer complete/);
-    assert.equal(await transcriptSize(), 10);
+    assert.equal(await transcriptSize(), 12);
     const asks = await logs();
     assert.equal(asks.at(-1).page.source, 'page');
     assert.equal(asks.at(-1).page.text, pageAsk.page.text);
-    assert.deepEqual(asks.map(ask => ask.turn), [1, 2, 3, 4, 5]);
+    assert.deepEqual(asks.map(ask => ask.turn), [1, 2, 3, 4, 5, 6]);
 
     await capture('field', [13, 26]);
     await propose();
     assert.match(await text('#edit-target'), /Codex.*Project description.*127\.0\.0\.1/);
     assert.equal(await shown('#context-text'), false);
-    assert.equal(await transcriptSize(), 10);
+    assert.equal(await transcriptSize(), 12);
     assert.equal(await text('#edit-original'), 'selected line');
     assert.equal(await text('#edit-replacement'), replacement);
     assert.equal(await value(), original);
@@ -486,7 +511,6 @@ try {
     assert.equal(await js('document.querySelector("#rich").innerHTML'), '<b>Rich editor</b>');
     await click('#field-clear');
     assert.equal(await transcriptSize(), beforeRichAsk + 2);
-    await verifyRichEditorDOM(js);
     await verifyOutlookAndGenericDOM(js);
     console.log(`${product}: field Ask and reviewed editing passed on the synthetic page and native host.`);
   }
@@ -580,12 +604,37 @@ async function verifyRichEditorDOM(evaluate) {
     first.data = 'changed';
     first.data = 'Hello ';
     const changed = verify('changed');
-    editor.replaceChildren(document.createElement('br'), editor.querySelector('.gmail_quote'));
+    editor.setAttribute('aria-multiline', 'true');
+    editor.setAttribute('aria-autocomplete', 'both');
+    const history = editor.querySelector('.gmail_quote');
+    editor.innerHTML = '<div>Dear Alex,</div><div><br></div>' +
+      '<div>I have finished the first version of the browser extension.</div>' +
+      '<div>Can you check it and give me some suggestions?</div><div>Best regards,</div>';
+    const last = editor.children[3].firstChild;
+    host.style.visibility = 'hidden';
+    editor.style.visibility = 'visible';
+    select(editor.children[2].firstChild, 0, last, last.length);
+    const draft = capture('draft');
+    const validDraft = verify('draft');
+    host.style.opacity = '0';
+    const transparent = capture('transparent');
+    host.style.opacity = '';
+    host.setAttribute('aria-hidden', 'true');
+    const restricted = capture('restricted');
+    host.removeAttribute('aria-hidden');
+    host.style.visibility = '';
+    editor.style.visibility = '';
+    editor.removeAttribute('g_editable');
+    const unknownAutocomplete = capture('unknown');
+    editor.setAttribute('g_editable', 'true');
+    editor.removeAttribute('aria-autocomplete');
+    editor.replaceChildren(document.createElement('br'), history);
     select(editor, 0);
     const empty = capture('empty');
     operation('release', 'empty', ${JSON.stringify(href)});
     host.remove();
-    return { full, verified, hidden, selected, switched, crosses, wrapped, beforeWrapped, changed, empty };
+    return { full, verified, hidden, selected, switched, crosses, wrapped, beforeWrapped, changed, empty,
+      draft, validDraft, transparent, restricted, unknownAutocomplete };
   })()`);
   assert.deepEqual(result.full, {kind:'Rich editor', rich:true, selected:false, text:'Hello colleague\n\nSecond line', multiline:true});
   assert.deepEqual(result.verified, {ok:true});
@@ -596,6 +645,12 @@ async function verifyRichEditorDOM(evaluate) {
   assert.match(result.wrapped.error, /outside quoted history/);
   assert.equal(result.beforeWrapped.text, 'Hello');
   assert.match(result.changed.error, /changed/);
+  assert.equal(result.draft.text, 'I have finished the first version of the browser extension.\nCan you check it and give me some suggestions?');
+  assert.equal(result.draft.selected, true);
+  assert.deepEqual(result.validDraft, {ok:true});
+  assert.match(result.transparent.error, /hides or masks/);
+  assert.match(result.restricted.error, /aria-hidden/);
+  assert.ok(result.unknownAutocomplete.error);
   assert.equal(result.empty.text, '');
 }
 
