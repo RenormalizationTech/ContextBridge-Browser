@@ -55,9 +55,9 @@ In page Ask, reloading on the same origin keeps the conversation and updates the
 
 Plain fields include top-level text and search inputs, textareas, and simple editables with a single text node or no children outside rich composer contexts. The full plain field must fit within 24,000 UTF-16 code units. Field capture blocks frames, shadow-root controls, nested editables, and recognizable private, read-only, or disabled controls. Ordinary page selections touching a field or private region are also blocked.
 
-**Outlook drafts.** Choose **Copy suggestion**, select the original passage in Outlook and press **⌘V**. In Edge, **⌘Z** restored the original passage after manual paste. Direct editing is paused because undo after **Apply once** removed the entire draft in both Edge and Chrome.
+**Outlook drafts.** Select a passage and review the suggestion. **Apply once** asks Outlook to paste the replacement as plain text. Press **⌘Z** in the draft to undo. If the panel cannot confirm the edit, check the draft before using **Copy suggestion** and pasting manually.
 
-**Gmail drafts.** **Apply once** replaces the selected text or inserts a suggestion into a blank new draft. Gmail may autosave immediately. If the selection or draft changed, capture it again. Empty replies and drafts with only a signature require manual paste.
+**Gmail drafts.** **Apply once** replaces the selected text or inserts a suggestion into a blank draft, including a cleared draft containing only supported blank formatting. Gmail may autosave immediately. If the selection or draft changed, capture it again. Empty replies and drafts with only a signature require manual paste.
 
 For multiline suggestions, select complete paragraphs from the first character through the last punctuation mark. You can include blank lines and change the number of paragraphs. Links, complex formatting, automatic whole-draft captures and unfamiliar editor layouts may only offer copying. The browser inserts plain text and may use the formatting at the start of the selection.
 

@@ -153,6 +153,7 @@ export function fieldOperation(action, token, expectedURL, replacement, excluded
     const quoteText = /(?:^|\n)[ \t]*(?:>|--[ \t]*(?:\n|$)|[_-]{5,}[ \t]*(?:\n|$)|on [^\n]+ wrote:|from:[ \t]+|sent:[ \t]+|to:[ \t]+|cc:[ \t]+|subject:[ \t]+|sent from my\b|get outlook for\b)/i;
     const { startContainer, startOffset, endContainer, endOffset } = range;
     const selected = !range.collapsed;
+    const blank = value => /^[\s\u200b\ufeff]*$/u.test(value);
 
     function read(rangeToRead = range, checkElement) {
       const { startContainer, startOffset, endContainer, endOffset } = rangeToRead;
@@ -198,6 +199,9 @@ export function fieldOperation(action, token, expectedURL, replacement, excluded
               selected && node === endContainer ? endOffset : undefined);
           } else if (node.nodeType === Node.ELEMENT_NODE) {
             if (node.matches(excluded) || !node.matches(`br,${inline},${blocks}`) || !visible(node)) {
+              if (gmailBody && !selected) {
+                throw new Error("This draft contains a hidden, protected or unsupported element. Select the text to edit or start a new draft.");
+              }
               throw new Error(selectAuthored);
             }
             if (checkElement && !checkElement(node)) throw new Error(selectAuthored);
@@ -216,6 +220,12 @@ export function fieldOperation(action, token, expectedURL, replacement, excluded
         return text;
       }
       let text = textOf(editor, 0);
+      // Clearing a draft can leave several blank lines or invisible text nodes.
+      // Normalize only after the traversal has checked every authored node.
+      if (gmailBody && !selected && blank(text)) return "";
+      if (gmailBody && !selected && text && !directBoundary) {
+        throw new Error("Gmail still contains text without a clear signature or reply boundary. Select the words to edit.");
+      }
       if (!selected && text === "\n") text = "";
       if ((!selected && text && !directBoundary) || (selected && !text.trim()) || quoteText.test(text)) {
         throw new Error(selectAuthored);
@@ -227,19 +237,16 @@ export function fieldOperation(action, token, expectedURL, replacement, excluded
     }
 
     function draftEditIssue() {
-      // Outlook may undo the entire draft after a native insertText replacement.
-      if (outlook) return "Outlook editing is paused because undo can remove the draft. Use Copy suggestion.";
+      if (outlook && !(outlookBody && selected)) return "Select text in the Outlook message body or use Copy suggestion.";
       if (!selected && text) return "Select the words to replace for direct editing.";
-      if (!gmailBody) return gmail ? "Gmail message body not recognized. Use Copy suggestion." :
+      if (!gmailBody && !outlookBody) return gmail ? "Gmail message body not recognized. Use Copy suggestion." :
         "This editor supports copying only.";
       if (document.activeElement !== editor) return "The draft lost focus. Select the text and capture it again.";
       if (!selected) {
-        // A blank preview can also mean a reply with hidden history. Only insert
-        // into a new, empty body with the caret before its optional placeholder.
-        const body = editor.childNodes.length === 1 && editor.firstChild.matches?.("div,p") ?
-          editor.firstChild : editor;
-        const empty = !body.childNodes.length || (body.childNodes.length === 1 && body.firstChild.localName === "br");
-        if (empty && startContainer === body && startOffset === 0 && (body === editor || !body.matches(excluded))) return null;
+        // An empty preview can precede a signature or an entire quoted thread.
+        // Only a body made entirely of blank layout nodes can be replaced.
+        if (gmailBody && blank(editor.textContent) && blank(editor.innerText) &&
+            !editor.querySelector(excluded) && !editor.querySelector(":not(div,p,br,span,b,i,u,font,strong,em),[role],[tabindex],[draggable=true]")) return null;
         return "Use Copy suggestion for a draft with a signature, history or other content.";
       }
       // Gmail can put the first line directly in the editor and wrap later
@@ -399,8 +406,8 @@ export function fieldOperation(action, token, expectedURL, replacement, excluded
       const excerpt = lines(removed);
       const offset = lines(rendered.slice(0, position)).length;
       const index = view.indexOf(excerpt, offset);
-      if ((selected && !excerpt) || index < 0 || view.slice(offset, index).trim() ||
-          compact(view.slice(0, index)) !== compact(prefix)) {
+      if (selected && (!excerpt || index < 0 || view.slice(offset, index).trim() ||
+          compact(view.slice(0, index)) !== compact(prefix))) {
         close();
         return { error: "Could not locate the selection precisely. Copy the suggestion instead." };
       }
@@ -408,15 +415,38 @@ export function fieldOperation(action, token, expectedURL, replacement, excluded
       const boundaryNode = editor.querySelector(`${protectedContent},hr`);
       const boundaryMarkup = boundaryNode?.outerHTML;
       const boundaryParent = boundaryNode?.parentNode;
-      const rawExpected = (prefix + approved + suffix).replaceAll("\n", "");
+      const rawExpected = (selected ? prefix + approved + suffix : approved).replaceAll("\n", "");
+      function retained() {
+        return location.href === expectedURL && editor.isConnected &&
+          editor.querySelector(`${protectedContent},hr`) === boundaryNode && boundaryNode?.outerHTML === boundaryMarkup &&
+          boundaryNode?.parentNode === boundaryParent && !editorError() &&
+          isGmailBody() === gmailBody && isOutlookBody() === outlookBody &&
+          lines(normalize(editor.innerText)) === lines(expected) &&
+          normalize(editor.textContent).replaceAll("\n", "") === rawExpected;
+      }
+
+      close(); // Consume approval before dispatching any site event.
+      if (outlookBody) {
+        // Let Outlook own the undo transaction. Never follow an ignored or
+        // deferred paste with a second write or a browser editing command.
+        const data = new DataTransfer();
+        data.setData("text/plain", replacement);
+        const handled = !editor.dispatchEvent(new ClipboardEvent("paste", {
+          clipboardData: data, bubbles: true, cancelable: true, composed: true,
+        }));
+        return new Promise(resolve => setTimeout(() => {
+          resolve(handled && retained() && document.activeElement === editor ? { applied: true, retained: true } :
+            { error: "Outlook paste could not be confirmed. Check the draft before using Copy suggestion." });
+        }, 500));
+      }
 
       let input = false;
       function onInput(event) {
         if (event.isTrusted && event.target === editor) input = true;
       }
-      close(); // Consume before execCommand can dispatch a site event.
       window.addEventListener("input", onInput, true);
       try {
+        if (!selected && editor.hasChildNodes()) getSelection().selectAllChildren(editor);
         let inserted;
         // When Gmail starts with bare text, insertText can pull the following
         // signature into the last paragraph. Insert literal line blocks in one undo step.
@@ -439,16 +469,11 @@ export function fieldOperation(action, token, expectedURL, replacement, excluded
       } finally {
         window.removeEventListener("input", onInput, true);
       }
-      return new Promise(resolve => setTimeout(() => {
-        resolve({ applied: true, retained: location.href === expectedURL &&
-          editor.querySelector(`${protectedContent},hr`) === boundaryNode && boundaryNode?.outerHTML === boundaryMarkup &&
-          boundaryNode?.parentNode === boundaryParent &&
-          !editorError() && isGmailBody() && lines(normalize(editor.innerText)) === lines(expected) &&
-          normalize(editor.textContent).replaceAll("\n", "") === rawExpected });
-      }, 0));
+      return new Promise(resolve => setTimeout(() => resolve({ applied: true, retained: retained() }), 0));
     }
     globalThis[key] = { token, rich: true, close, valid, apply };
-    return { kind: "Rich editor", rich: true, ...(richEdit ? { richEdit: true, fullLines } : { editIssue }), selected, text, multiline: true };
+    return { kind: "Rich editor", rich: true, ...(richEdit ? { richEdit: true, fullLines } : { editIssue }),
+      ...(outlookBody && richEdit ? { outlookPaste: true } : {}), selected, text, multiline: true };
   }
 
   function capturePageSelection() {

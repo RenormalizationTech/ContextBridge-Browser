@@ -548,6 +548,19 @@ try {
     await focus('fixture-gmail');
     await js('document.execCommand("undo")');
     assert.equal(await js('document.querySelector("#fixture-gmail").textContent'), '');
+    await js(`(() => {
+      const editor = document.querySelector('#fixture-gmail');
+      editor.innerHTML = '<div><span>&nbsp;\u200b</span></div><div><br></div>';
+      getSelection().collapse(editor.lastChild, 0);
+    })()`);
+    await click('#field-capture');
+    await wait(async () => await text('#context-source') === 'Rich editor', 'cleared draft capture');
+    assert.equal(await text('#context-text'), '');
+    await propose('single');
+    assert.equal(await shown('#edit-apply'), true, await text('#status'));
+    await click('#edit-apply');
+    await status(/Applied/);
+    assert.equal(await js('document.querySelector("#fixture-gmail").innerText'), 'New Name');
     console.log(`${product}: field Ask and reviewed editing passed on the synthetic page and native host.`);
   }
 } catch (error) {
@@ -652,8 +665,20 @@ async function verifyMailReplacement(evaluate) {
       const replay = await apply('live');
       const after = editor.innerHTML;
       if (!gmail) {
+        const payloads = [];
+        editor.addEventListener('paste', event => {
+          event.preventDefault();
+          const value = event.clipboardData.getData('text/plain');
+          payloads.push([value, ...event.clipboardData.types]);
+          const range = getSelection().getRangeAt(0);
+          setTimeout(() => range.startContainer.replaceData(range.startOffset, 9, value), 10);
+        });
+        capture('handled');
+        const handled = await apply('handled');
+        await apply('handled');
+        const pasted = editor.innerHTML;
         editor.remove();
-        return {original, captured, applied, after, events};
+        return {original, captured, applied, after, events, handled, pasted, payloads, stale, replay};
       }
       document.execCommand('undo');
       const restored = editor.innerHTML;
@@ -695,10 +720,13 @@ async function verifyMailReplacement(evaluate) {
     })()`);
     if (origin.includes('outlook')) {
       assert.equal(result.captured.text, 'old words');
-      assert.equal(result.captured.richEdit, undefined);
-      assert.match(result.captured.editIssue, /Outlook editing is paused/);
-      assert.ok(result.applied.error);
+      assert.equal(result.captured.outlookPaste, true);
+      assert.ok(result.stale.error && result.replay.error);
+      assert.match(result.applied.error, /could not be confirmed/);
       assert.equal(result.after, result.original);
+      assert.deepEqual(result.payloads, [['<new>', 'text/plain']]);
+      assert.equal(result.handled.retained, true);
+      assert.equal(result.pasted, result.original.replace('old words', '&lt;new&gt;'));
       assert.deepEqual(result.events, []);
       continue;
     }

@@ -1153,7 +1153,8 @@ function connect(providerName, isolated) {
           editApply.hidden = Boolean(issue);
           editCopy.hidden = !target.rich;
           editReview.hidden = false;
-          status.textContent = issue || (target.rich ? "Review before applying. Gmail may autosave immediately." :
+          status.textContent = issue || (target.outlookPaste ? "Review before applying. Outlook may autosave immediately." :
+            target.rich ? "Review before applying. Gmail may autosave immediately." :
             "Review the exact replacement before applying.");
         } else if (message.type === "done" && message.status === "completed" && !cancel.disabled) {
           status.textContent = facts ? "The provider returned invalid form matches. Capture the form and try again." :

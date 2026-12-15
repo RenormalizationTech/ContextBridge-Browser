@@ -626,6 +626,19 @@ test('A stale draft keeps the reviewed text available only for copying', async (
   assert.equal(h.state.applied, undefined);
 });
 
+test('Outlook offers reviewed Apply once and manual copy', async () => {
+  const h = harness(['edit']);
+  h.tab.url = 'https://outlook.office.com/mail/';
+  h.state.captureField = () => ({kind:'Rich editor', rich:true, richEdit:true, outlookPaste:true,
+    selected:true, text:'Draft', multiline:true, fullLines:true});
+  await h.el('#field-capture').events.click();
+  await h.submit(true);
+  assert.equal(h.el('#edit-apply').hidden, false);
+  assert.equal(h.el('#edit-copy').hidden, false);
+  assert.match(h.el('#status').textContent, /Outlook may autosave/);
+  assert.equal(h.state.applied, undefined);
+});
+
 test('Whole draft suggestions are clipboard-only and a stale editor never reaches a provider', async () => {
   const h = harness(['edit']);
   h.tab.url = 'https://outlook.office.com/mail/inbox';
