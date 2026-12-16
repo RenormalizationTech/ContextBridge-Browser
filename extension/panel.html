@@ -17,6 +17,15 @@
   <main id="transcript" aria-label="Conversation"></main>
   <form id="composer">
     <p id="status" role="status"></p>
+    <details id="site-access">
+      <summary>Site access · <span id="site-access-mode">On click</span></summary>
+      <div class="project-actions">
+        <button id="remember-site" type="button" hidden>Remember this site</button>
+        <button id="allow-all-sites" type="button" disabled>Allow all websites</button>
+      </div>
+      <p id="site-access-status" role="status"></p>
+      <ul id="site-grants" aria-label="Saved site access" hidden></ul>
+    </details>
     <div id="context" role="status" aria-atomic="true">
       <strong id="context-source">Page context</strong>
       <button id="context-expand" type="button" aria-controls="context-text" aria-expanded="true" hidden>Hide captured text</button>

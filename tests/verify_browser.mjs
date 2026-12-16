@@ -9,7 +9,7 @@ const browsers = [
   ['Chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'],
   ['Edge', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'],
 ];
-const suites = values.live ? providers.map(name => ['--live-provider', name]) : [['--providers'], ['--mail']];
+const suites = values.live ? providers.map(name => ['--live-provider', name]) : [['--access'], ['--providers'], ['--mail']];
 const fixture = fileURLToPath(new URL('./field_browser.mjs', import.meta.url));
 if (values.live) console.log('Signed-in run: up to 24 synthetic requests across four installed CLIs.');
 const failures = [];
@@ -26,5 +26,5 @@ if (failures.length) {
   console.error('Failed suites: ' + failures.join(', '));
   process.exitCode = 1;
 } else {
-  console.log(values.live ? 'Signed-in provider matrix passed.' : 'Local provider and mail fixtures passed in Chrome and Edge.');
+  console.log(values.live ? 'Signed-in provider matrix passed.' : 'Local access, provider and mail fixtures passed in Chrome and Edge.');
 }

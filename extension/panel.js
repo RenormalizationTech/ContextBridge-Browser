@@ -54,6 +54,11 @@ const provider = document.querySelector("#provider");
 const contextSource = document.querySelector("#context-source");
 const contextText = document.querySelector("#context-text");
 const contextExpand = document.querySelector("#context-expand");
+const accessMode = document.querySelector("#site-access-mode");
+const accessStatus = document.querySelector("#site-access-status");
+const rememberSite = document.querySelector("#remember-site");
+const allowAllSites = document.querySelector("#allow-all-sites");
+const siteGrants = document.querySelector("#site-grants");
 const fileControls = document.querySelector("#file-controls");
 const fileInfo = document.querySelector("#attachment-info");
 const fileName = document.querySelector("#attachment-name");
@@ -76,6 +81,8 @@ const attachmentProtocol = "utf8-text-v1";
 let modelsReady;
 const excludedPageFields = 'input,textarea,select,[contenteditable]:not([contenteditable="false"]),[data-private],[data-sensitive]';
 const tabHint = "Click the ContextBridge toolbar icon on the tab you want to use.";
+const restrictedPage = "ContextBridge can’t access this page.";
+const allWebsites = ["http://*/*", "https://*/*"];
 
 let port;
 let editConnection;
@@ -87,6 +94,10 @@ let busy = false;
 let generation = 0;
 let preview;
 let previewVersion = 0;
+let pageTab;
+let rememberPattern;
+let grantedOrigins;
+let changingAccess = false;
 let attachment;
 let attachmentLabel;
 let attachmentVersion = 0;
@@ -1018,6 +1029,88 @@ function originOf(url) {
   }
 }
 
+function website(url) {
+  if (!/^https?:\/\//.test(url ?? "")) return undefined;
+  try {
+    return new URL(url);
+  } catch {
+    return undefined;
+  }
+}
+
+function matchesWebsite(pattern, url) {
+  if (pattern === "<all_urls>") return true;
+  const match = /^(https?|\*):\/\/(\[[^\]]+\]|[^/:]+)(?::(\d+|\*))?\//.exec(pattern);
+  if (!match) return false;
+  const [, scheme, host, port] = match;
+  if (scheme !== "*" && url.protocol !== scheme + ":") return false;
+  if (port && port !== "*" && port !== (url.port || (url.protocol === "https:" ? "443" : "80"))) return false;
+  return host === "*" || host === url.hostname ||
+    (host.startsWith("*.") && (host.slice(2) === url.hostname || url.hostname.endsWith(host.slice(1))));
+}
+
+function renderSiteAccess() {
+  const origins = grantedOrigins ?? [];
+  const broad = origins.filter(pattern => allWebsites.includes(pattern) ||
+    pattern === "*://*/*" || pattern === "<all_urls>");
+  const all = allWebsites.every(pattern => broad.includes(pattern)) ||
+    broad.includes("*://*/*") || broad.includes("<all_urls>");
+  const url = website(pageTab?.url);
+  const saved = url && origins.some(pattern => matchesWebsite(pattern, url));
+  accessMode.textContent = all ? "All websites" : saved ? "Remembered here" : "On click";
+  rememberSite.hidden = !rememberPattern || Boolean(saved);
+  rememberSite.disabled = changingAccess || !grantedOrigins;
+  if (rememberPattern) rememberSite.textContent = `Remember ${url.hostname}`;
+  allowAllSites.hidden = all;
+  allowAllSites.disabled = changingAccess || !grantedOrigins;
+
+  const grants = origins.filter(pattern => !all || !broad.includes(pattern))
+    .map(pattern => ({ label: pattern.replace(/\/\*$/, ""), patterns: [pattern] }));
+  if (all) grants.unshift({ label: "All websites", patterns: broad });
+  siteGrants.hidden = !grants.length;
+  siteGrants.replaceChildren(...grants.map(({ label, patterns }) => {
+    const row = document.createElement("li");
+    const site = document.createElement("span");
+    site.textContent = label;
+    const revoke = document.createElement("button");
+    revoke.type = "button";
+    revoke.textContent = "Revoke";
+    revoke.setAttribute("aria-label", `Revoke access to ${label}`);
+    revoke.disabled = changingAccess;
+    revoke.addEventListener("click", () => {
+      if (patterns.every(pattern => grantedOrigins?.includes(pattern))) return changeSiteAccess("remove", patterns);
+    });
+    row.append(site, revoke);
+    return row;
+  }));
+}
+
+async function changeSiteAccess(action, origins) {
+  if (changingAccess) return;
+  changingAccess = true;
+  accessStatus.textContent = "";
+  try {
+    // Request directly from the click handler to preserve the browser's user gesture.
+    const change = chrome.permissions[action]({ origins });
+    renderSiteAccess();
+    if (!await change) {
+      accessStatus.textContent = action === "request" ? "Access wasn’t granted." : "Access couldn’t be revoked.";
+    }
+  } catch {
+    accessStatus.textContent = "The browser couldn’t change site access.";
+  } finally {
+    changingAccess = false;
+    void refreshPreview();
+  }
+}
+
+rememberSite.addEventListener("click", () => {
+  if (rememberPattern && !rememberSite.hidden && !rememberSite.disabled) return changeSiteAccess("request", [rememberPattern]);
+});
+allowAllSites.addEventListener("click", () => {
+  if (!allowAllSites.hidden && !allowAllSites.disabled) return changeSiteAccess("request", allWebsites);
+});
+
 async function activeTab() {
   const [tab] = await chrome.tabs.query({ active: true, windowId: await panelWindow });
   return tab;
@@ -1042,24 +1135,46 @@ function clearPreview(text) {
   previewVersion += 1;
   const previous = preview;
   preview = undefined;
+  rememberPattern = undefined;
+  rememberSite.hidden = true;
   previous?.disconnect();
   if (!fieldOnly) showContext("Page context", text);
 }
 
-async function refreshPreview() {
-  clearPreview("Checking the current tab…");
+async function refreshPreview(loading = false) {
+  clearPreview(loading ? "Waiting for the page to load…" : "Checking the current tab…");
   const version = previewVersion;
   try {
-    const tab = await activeTab();
-    if (tab?.id == null || !/^https?:/.test(tab.url ?? "")) throw new Error(tabHint);
+    const [tab, grants] = await Promise.all([
+      activeTab(),
+      chrome.permissions.getAll().catch(() => undefined),
+    ]);
+    if (version !== previewVersion) return;
+    pageTab = tab;
+    grantedOrigins = grants && (grants.origins ?? [])
+      .filter(pattern => /^(https?|\*):\/\//.test(pattern) || pattern === "<all_urls>").sort();
+    renderSiteAccess();
+    if (loading || tab?.status === "loading") {
+      if (!fieldOnly) showContext("Page context", "Waiting for the page to load…");
+      return;
+    }
+    if (tab?.id == null || !tab.url) {
+      if (!fieldOnly) showContext("Page context", tabHint);
+      return;
+    }
+    const url = website(tab.url);
+    if (!url) throw new Error(restrictedPage);
     const [injection] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: installPreview,
       args: [previewChannel, excludedPageFields],
     });
     if (version !== previewVersion) return;
+    if (!injection?.documentId || injection.result !== tab.url) throw new Error(restrictedPage);
     const connection = chrome.tabs.connect(tab.id, { name: previewChannel, documentId: injection.documentId });
     preview = connection;
+    if (!url.hostname.includes("*")) rememberPattern = `${url.protocol}//${url.hostname}/*`;
+    renderSiteAccess();
     connection.onMessage.addListener(({ selection, title, blocked }) => {
       if (preview !== connection || fieldOnly) return;
       if (blocked) showContext("Selection unavailable", "The selection touches a field or private area.");
@@ -1069,15 +1184,16 @@ async function refreshPreview() {
     connection.onDisconnect.addListener(() => {
       // Read lastError even if this port is obsolete.
       void chrome.runtime.lastError;
-      if (preview === connection) clearPreview(tabHint);
+      if (preview === connection) clearPreview(restrictedPage);
     });
   } catch {
-    if (version === previewVersion && !fieldOnly) showContext("Page context", tabHint);
+    if (version === previewVersion && !fieldOnly) showContext("Page context", restrictedPage);
   }
 }
 
 async function capture(tab) {
-  if (tab?.id == null) throw new Error(tabHint);
+  if (tab?.id == null || !tab.url) throw new Error(tabHint);
+  if (!website(tab.url)) throw new Error(restrictedPage);
   let result;
   try {
     [result] = await chrome.scripting.executeScript({
@@ -1345,10 +1461,8 @@ async function submitTurn(intent = "ask") {
     if (selectedAttachment && !connectionCapabilities.get(connection)) {
       throw new Error("This chat helper does not confirm attachment support. Start a new chat to attach a file.");
     }
-    if (selectedField) {
-      await verifyField(selectedField);
-      await verifyCurrent(connection);
-    }
+    if (selectedField) await verifyField(selectedField);
+    await verifyCurrent(connection);
     if (isolated) {
       editTurn = { target: selectedField, text: "", facts: prepared?.facts };
     }
@@ -1411,8 +1525,7 @@ reset.addEventListener("click", () => {
   question.focus();
 });
 
-chrome.tabs.onActivated.addListener(async ({ windowId, tabId }) => {
-  if (windowId !== await panelWindow) return;
+function activeTabChanged(tabId) {
   if (fieldOnly) newChat("The active tab changed. Capture a field to continue.");
   clearAttachment();
   if (project && tabId !== project.tabId) {
@@ -1420,6 +1533,13 @@ chrome.tabs.onActivated.addListener(async ({ windowId, tabId }) => {
     newChat();
   } else if (scope ? tabId !== scope.tabId : busy) newChat();
   void refreshPreview();
+}
+
+chrome.tabs.onActivated.addListener(async ({ windowId, tabId }) => {
+  if (windowId === await panelWindow) activeTabChanged(tabId);
+});
+chrome.tabs.onReplaced.addListener((tabId, previousId) => {
+  if (pageTab?.id === previousId) activeTabChanged(tabId);
 });
 chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
   if ((!change.url && !change.status) || tab.windowId !== await panelWindow) return;
@@ -1438,14 +1558,29 @@ chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
     if (fieldOnly || scope?.rich) newChat("The page changed. Capture a field to continue.");
     clearAttachment();
   }
-  if (change.status === "loading") clearPreview("Waiting for the page to load…");
-  else void refreshPreview();
+  void refreshPreview(change.status === "loading");
 });
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (message.type !== "page-access" || sender.tab) return;
   void panelWindow.then((id) => {
     if (id === message.windowId) void refreshPreview();
   });
+});
+chrome.permissions.onAdded.addListener(({ origins }) => {
+  if (origins?.length) void refreshPreview();
+});
+chrome.permissions.onRemoved.addListener(({ origins }) => {
+  if (!origins?.length) return;
+  function revoked(value) {
+    const url = website(value);
+    return url && origins.some(pattern => matchesWebsite(pattern, url));
+  }
+  const affected = [pageTab?.url, field?.url, project?.origin, scope?.origin].some(revoked);
+  if (affected || (busy && !pageTab?.url)) {
+    if (revoked(project?.origin)) project = undefined;
+    newChat("Site access changed. Capture the current page again.");
+  }
+  void refreshPreview();
 });
 
 renderProvider();

@@ -41,6 +41,16 @@ If the selected CLI cannot be found, the panel shows its name and the helper reg
 
 In page Ask, reloading on the same origin keeps the conversation and updates the preview. A reload or navigation clears a captured field or form and its conversation. Switching tabs or origins starts a new conversation. Click the toolbar icon on the new page if the panel asks for access.
 
+### Site access
+
+Open **Site access** above the page preview to choose how ContextBridge connects to websites.
+
+- **On click** is the default. Click the toolbar icon to grant temporary access to the current tab.
+- **Remember** followed by the hostname saves access for the current protocol and hostname across tabs. If the browser hides the address, click the toolbar icon first. For example, allowing `https://mail.google.com` covers other Gmail tabs. Other Google hosts require their own permission.
+- **Allow all websites** requests access to all supported HTTP and HTTPS sites. Browser settings pages and other protected pages remain unavailable.
+
+Choose **Revoke** beside a saved permission to remove it. The browser can keep a separate temporary toolbar grant until you close that tab or leave its origin. While the panel is open, switching to an authorized tab updates the preview automatically. Switching tabs starts a fresh conversation. The preview stays local until you send a request.
+
 ## Ask about a field or suggest an edit
 
 **Received messages and other page text.** Highlight a passage to preview it in **Selection**. **Send** asks about the current selection. To keep the exact passage for review, click **Capture field**. If the selection changes before sending, capture it again. **Back to page** restores automatic previews.
@@ -115,12 +125,13 @@ python3 -B tests/smoke.py --sandbox-only
 
 The first two commands run focused unit tests without a CLI login (the second requires Node.js). The third tests macOS confinement with a temporary marker file. A separate opt-in command, `python3 -B tests/smoke.py`, uses your ChatGPT login and sends model requests to exercise Native Messaging, model and effort selection, attachments, streaming, follow-ups, cancellation, and an instruction in page text that asks Codex to read that marker. The smoke tests use temporary directories. Use the same `--codex` and `--auth-file` options as registration if needed. Restrictive parent sandboxes may prevent the macOS sandbox checks from starting.
 
-### Provider and mail verification
+### Site access, provider and mail verification
 
 Run `node tests/verify_browser.mjs` on macOS to exercise Chrome and Edge with disposable profiles, a local page and a synthetic Native Messaging host. Each suite reports results in the terminal. A failed suite gives the runner a nonzero exit code. The default run uses no provider login or mailbox.
 
+- **Site access** — The disposable extension has a preapproved localhost host pattern. The fixture switches between this site, a tab with a toolbar grant and an unauthorized tab. Browser consent dialogs require a separate manual check.
 - **Providers** — Codex, Claude Code, Antigravity and Copilot each receive a random selection and a synthetic text file. The picker supplies a test file. The real panel reads it and negotiates the connection. The fixture checks model and effort settings, follow-up context, streaming, cancellation, recovery, provider switches, isolated edits and rejected handshakes.
-- **Mail** — Gmail and Outlook fixtures share checks for selected text, signature and quote exclusion, review, rejection after manual edits and one-time application. Gmail covers blank and cleared drafts, multiline changes and browser undo. Outlook simulates both ignored and handled paste events. Real mailbox autosave, Outlook undo and provider-side history still need live checks.
+- **Mail** — Gmail and Outlook fixtures share checks for selected text, signature and quote exclusion, review, rejection after manual edits and one-time application. Gmail covers blank and cleared drafts, multiline changes and browser undo. Outlook simulates both ignored and handled paste events. Live mailbox verification is recorded in the [roadmap](plan.md#rich-editor-rollout). Provider-side history needs separate checks.
 
 For signed-in verification, explicitly run `node tests/verify_browser.mjs --live`. This uses the production helper and sends up to **24 synthetic requests** using the installed CLIs and their normal sign-ins. Each combination asks for the two random values, asks for them in reverse order alongside a fresh value from the updated page without reattaching the file, then cancels a long response after streaming starts. It selects an alternative model and effort where available. Inspect the reported settings and failures before recording a live pass. A completed reply that arrives before cancellation does not pass the cancellation check.
 
@@ -129,6 +140,7 @@ For signed-in verification, explicitly run `node tests/verify_browser.mjs --live
 Chrome is the default. To use Edge, pass its absolute executable path after the options. You can also pass an absolute Python path as the second positional argument. The default field suite includes mail. The two form modes cover single-field edits and reviewed batch filling.
 
 ```sh
+node tests/field_browser.mjs --access
 node tests/field_browser.mjs
 node tests/field_browser.mjs --providers
 node tests/field_browser.mjs --mail
@@ -141,6 +153,6 @@ For a single signed-in provider run, use `node tests/field_browser.mjs --live-pr
 
 The [project-reader notes](native/experimental/PROJECT_READER.md#opt-in-sandbox-fixture-probe) describe a separate opt-in fixture-only sandbox test. The [Copilot Edge probe notes](tests/EDGE_COPILOT_BROWSER.md) record a retired SDK experiment. They describe a different authentication path from the current CLI bridge.
 
-For a manual browser check, send a question with a paragraph selected, clear the selection and ask about another part of the page, then reload the page and send a follow-up. Open **Model & effort** for each provider before its first message. Check that switching models updates the effort choices. For Codex, also try changing settings mid-conversation. Switch to a tab where you have never clicked the toolbar icon and confirm that the panel asks for access. Switch providers and confirm the project and pending attachment clear. Repeat in Chrome and Edge.
+For a manual browser check, send a question with a paragraph selected, clear the selection and ask about another part of the page, then reload the page and send a follow-up. Open **Model & effort** for each provider before its first message. Check that switching models updates the effort choices. For Codex, also try changing settings mid-conversation. With access set to **On click**, open a fresh tab and confirm the panel asks for access. Click the toolbar, remember the site and approve the prompt. Open a second tab on that site and verify the preview updates automatically. Revoke the site and verify a fresh tab requires a click. In a disposable profile, repeat with **Allow all websites**, checking both denial and approval across two sites. Switch providers and confirm the project and pending attachment clear. Repeat in Chrome and Edge.
 
 Each Codex browser connection starts an app-server in a fresh working folder with read-only thread permissions. Run the normal Codex CLI to sign in or renew your login, then reopen the panel.

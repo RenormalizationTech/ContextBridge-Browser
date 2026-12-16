@@ -28,8 +28,16 @@ textarea { width: 100%; padding: 8px; resize: vertical; }
 button { background: transparent; padding: 6px 11px; white-space: nowrap; cursor: pointer; }
 .controls button[aria-keyshortcuts] { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
 button:disabled { opacity: .55; cursor: default; }
-#model-settings { margin-bottom: 6px; font-size: 12px; }
-#model-settings summary { width: fit-content; cursor: pointer; }
+#model-settings, #site-access { margin-bottom: 6px; font-size: 12px; }
+#model-settings summary, #site-access summary { width: fit-content; cursor: pointer; }
+#site-access .project-actions { margin-top: 5px; }
+#site-access button { padding: 3px 7px; }
+#remember-site { white-space: normal; overflow-wrap: anywhere; }
+#site-access-status { margin: 0 0 5px; }
+#site-access-status:empty { display: none; }
+#site-grants { display: grid; gap: 4px; margin: 0 0 6px; padding: 0; list-style: none; }
+#site-grants li { display: flex; align-items: center; gap: 7px; overflow-wrap: anywhere; }
+#site-grants li span { flex: 1; min-width: 0; }
 .settings { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 8px; margin-top: 4px; }
 .settings label { font-size: 12px; }
 select { display: block; width: 100%; margin-top: 2px; padding: 5px; color: inherit; background: var(--paper); font: inherit; border: 1px solid var(--line); border-radius: 7px; }

@@ -13,17 +13,20 @@ const overleafSource = await readFile(new URL('../extension/overleaf.js', import
 const overleafTools = await import(`data:text/javascript;base64,${Buffer.from(overleafSource).toString('base64')}`);
 const colabSource = await readFile(new URL('../extension/colab.js', import.meta.url), 'utf8');
 const colabTools = await import(`data:text/javascript;base64,${Buffer.from(colabSource).toString('base64')}`);
+const previewSource = await readFile(new URL('../extension/page-preview.js', import.meta.url), 'utf8');
 const panelSource = (await readFile(new URL('../extension/panel.js', import.meta.url), 'utf8'))
   .replace(/^import .*;\n/gm, '');
 
 const panelHtml = await readFile(new URL('../extension/panel.html', import.meta.url), 'utf8');
+const manifest = JSON.parse(await readFile(new URL('../extension/manifest.json', import.meta.url), 'utf8'));
+const flush = () => new Promise(resolve => setImmediate(resolve));
 
 function event() {
   const listeners = new Set();
   return { addListener(f) { listeners.add(f); }, removeListener(f) { listeners.delete(f); },
     fire(...args) { for (const f of [...listeners]) f(...args); } };
 }
-function harness(modes) {
+function harness(modes, { enforceSiteAccess = false } = {}) {
   class Element {
     constructor() { this.events = {}; this.value = ''; this.textContent = ''; this.hidden = false; this.children = []; this.dataset = {}; }
     addEventListener(name, fn) { this.events[name] = fn; }
@@ -41,17 +44,53 @@ function harness(modes) {
     createElement() { return new Element(); } };
   const el = name => document.querySelector(name);
   el('#provider').value = 'codex';
-  const state = { modes: [...modes], ports: [], modelLoads: 0 };
+  const state = { modes: [...modes], ports: [], modelLoads: 0, origins: new Set(),
+    permissionCalls: [], previewPorts: [], previews: [] };
   const tab = { id: 1, url: 'https://example.test/', windowId: 1, active: true };
+  const permitted = () => {
+    const url = new URL(tab.url);
+    return state.toolbarGrant === `${tab.id} ${url.origin}` ||
+      state.origins.has(`${url.protocol}//${url.hostname}/*`) || state.origins.has(`${url.protocol}//*/*`);
+  };
   let projectPath = ['docs', 'note.txt'];
   let projectReads = 0;
   const directory = { name: 'Fixture Project', resolve: async () => projectPath };
   const handle = { getFile: async () => { projectReads++; return file; } };
   const chrome = {
     windows: { getCurrent: async () => ({ id: 1 }) },
-    tabs: { query: async () => [{ ...tab }], onActivated: event(), onUpdated: event(),
-      connect: () => ({ onMessage: event(), onDisconnect: event(), disconnect() {} }) },
+    tabs: { query: async () => [{ ...tab, url: !enforceSiteAccess || permitted() ? tab.url : undefined }],
+      onActivated: event(), onUpdated: event(), onReplaced: event(),
+      connect: (tabId, options) => {
+        const port = { tabId, options, onMessage: event(), onDisconnect: event(),
+          disconnect() { this.disconnected = true; this.onDisconnect.fire(); } };
+        state.previewPorts.push(port);
+        return port;
+      } },
+    permissions: {
+      onAdded: event(), onRemoved: event(),
+      async getAll() { return { origins: [...state.origins] }; },
+      async request({ origins }) {
+        state.permissionCalls.push(['request', Array.from(origins)]);
+        if (state.denyRequest) return false;
+        for (const origin of origins) state.origins.add(origin);
+        this.onAdded.fire({ origins });
+        return true;
+      },
+      async remove({ origins }) {
+        state.permissionCalls.push(['remove', Array.from(origins)]);
+        const removed = Array.from(origins).filter(origin => state.origins.delete(origin));
+        if (removed.length) this.onRemoved.fire({ origins: removed });
+        return Boolean(removed.length);
+      },
+    },
     scripting: { executeScript: async ({ func, args, target, world }) => {
+      if (enforceSiteAccess && (!permitted() || state.restricted)) throw new Error('Cannot access this page');
+      if (func.name === 'installPreview') {
+        state.previews.push(tab.url);
+        const injection = { documentId: `preview-${tab.id}`, result: tab.url };
+        await state.deferPreview?.(injection);
+        return [injection];
+      }
       if (func.name === 'colabOperation') {
         assert.equal(world, 'MAIN');
         assert.equal(target.tabId, tab.id);
@@ -176,8 +215,170 @@ function harness(modes) {
     await new Promise(resolve => setImmediate(resolve));
   }
   return { state, el, select, submit, chrome, tab,
+    clickToolbar() {
+      state.toolbarGrant = `${tab.id} ${new URL(tab.url).origin}`;
+      chrome.runtime.onMessage.fire({type: 'page-access', windowId: tab.windowId}, {});
+    },
     setProjectPath(path) { projectPath = path; }, get projectReads() { return projectReads; } };
 }
+
+test('Manifest declares optional HTTP(S) access and defaults to the toolbar grant', async () => {
+  assert.equal(manifest.version, '0.2.0');
+  assert.deepEqual(manifest.optional_host_permissions, ['http://*/*', 'https://*/*']);
+  assert.equal(manifest.host_permissions, undefined);
+  assert.ok(manifest.permissions.includes('activeTab'));
+  assert.ok(!manifest.permissions.includes('tabs'));
+
+  const h = harness([], {enforceSiteAccess: true});
+  h.tab.url = 'https://example.test:8443/editor?private=query#selection';
+  await flush();
+  assert.equal(h.el('#site-access-mode').textContent, 'On click');
+  assert.equal(h.el('#remember-site').hidden, true);
+  assert.match(h.el('#context-text').textContent, /toolbar icon/);
+  assert.deepEqual(h.state.previews, []);
+  assert.deepEqual(h.state.permissionCalls, []);
+
+  h.clickToolbar();
+  await flush();
+  assert.equal(h.el('#remember-site').textContent, 'Remember example.test');
+  assert.equal(h.el('#remember-site').hidden, false);
+  h.state.denyRequest = true;
+  const remember = h.el('#remember-site').events.click;
+  const denied = remember();
+  assert.deepEqual(h.state.permissionCalls, [['request', ['https://example.test/*']]]);
+  await denied;
+  await flush();
+  assert.match(h.el('#site-access-status').textContent, /wasn’t granted/);
+  assert.equal(h.el('#site-access-mode').textContent, 'On click');
+
+  h.state.denyRequest = false;
+  await remember();
+  await flush();
+  assert.equal(h.el('#site-access-mode').textContent, 'Remembered here');
+  assert.equal(h.el('#remember-site').hidden, true);
+  assert.equal(h.el('#site-grants').children[0].children[0].textContent, 'https://example.test');
+
+  h.tab.id++;
+  h.chrome.tabs.onActivated.fire({windowId: 1, tabId: h.tab.id});
+  await flush();
+  assert.equal(h.state.previewPorts.at(-1).tabId, h.tab.id);
+  const previousId = h.tab.id++;
+  h.chrome.tabs.onReplaced.fire(h.tab.id, previousId);
+  await flush();
+  assert.equal(h.state.previewPorts.at(-1).tabId, h.tab.id);
+  await h.el('#site-grants').children[0].children[1].events.click();
+  await flush();
+  assert.equal(h.el('#site-grants').hidden, true);
+  assert.equal(h.el('#site-access-mode').textContent, 'On click');
+  assert.match(h.el('#context-text').textContent, /toolbar icon/);
+});
+
+test('All websites is an explicit opt-in and its revocation keeps saved site grants', async () => {
+  const h = harness(['new'], {enforceSiteAccess: true});
+  await h.chrome.permissions.request({origins: ['https://example.test/*']});
+  await flush();
+  await h.submit();
+  await h.el('#allow-all-sites').events.click();
+  await flush();
+  assert.deepEqual(h.state.permissionCalls.at(-1), ['request', manifest.optional_host_permissions]);
+  assert.equal(h.el('#site-access-mode').textContent, 'All websites');
+  assert.equal(h.el('#allow-all-sites').hidden, true);
+  assert.equal(h.el('#transcript').children.length, 2);
+  await h.submit();
+  assert.equal(h.state.ports[0].sent.length, 2);
+
+  h.tab.id++;
+  h.tab.url = 'http://another.test/';
+  h.chrome.tabs.onActivated.fire({windowId: 1, tabId: h.tab.id});
+  await flush();
+  const previous = h.state.previewPorts.at(-1);
+  assert.equal(previous.tabId, h.tab.id);
+  const grants = h.el('#site-grants');
+  assert.deepEqual(grants.children.map(row => row.children[0].textContent), ['All websites', 'https://example.test']);
+  await grants.children[0].children[1].events.click();
+  await flush();
+  assert.deepEqual(h.state.permissionCalls.at(-1), ['remove', manifest.optional_host_permissions]);
+  assert.deepEqual([...h.state.origins], ['https://example.test/*']);
+  assert.equal(previous.disconnected, true);
+  previous.onMessage.fire({selection: 'obsolete selection'});
+  assert.match(h.el('#context-text').textContent, /toolbar icon/);
+  h.tab.url = 'https://example.test/';
+  h.chrome.tabs.onUpdated.fire(h.tab.id, {status: 'complete'}, h.tab);
+  await flush();
+  assert.equal(h.el('#site-access-mode').textContent, 'Remembered here');
+  assert.equal(h.state.previewPorts.at(-1).options.documentId, `preview-${h.tab.id}`);
+});
+
+test('Restricted pages and obsolete preview injections cannot offer a site grant', async () => {
+  const h = harness([], {enforceSiteAccess: true});
+  let finishPreview;
+  h.state.deferPreview = () => new Promise(resolve => { finishPreview = resolve; });
+  h.clickToolbar();
+  await flush();
+  h.tab.url = 'chrome://settings/';
+  h.clickToolbar();
+  await flush();
+  finishPreview();
+  await flush();
+  assert.equal(h.state.previewPorts.length, 0);
+  assert.equal(h.el('#remember-site').hidden, true);
+  assert.match(h.el('#context-text').textContent, /can’t access this page/);
+
+  h.tab.url = 'https://chromewebstore.google.com/';
+  h.state.restricted = true;
+  h.clickToolbar();
+  await flush();
+  assert.equal(h.el('#remember-site').hidden, true);
+  assert.match(h.el('#context-text').textContent, /can’t access this page/);
+});
+
+test('External revocation drops captured context and cancels a pending provider handshake', async () => {
+  const h = harness(['delayed-provider'], {enforceSiteAccess: true});
+  h.el('#provider').value = 'claude';
+  await h.chrome.permissions.request({origins: ['https://example.test/*', 'https://unrelated.test/*']});
+  await flush();
+  await h.el('#field-capture').events.click();
+  assert.match(h.el('#context-text').textContent, /field text/);
+  await h.submit();
+  const port = h.state.ports[0];
+  assert.deepEqual(port.sent.map(m => m.type), ['select_provider']);
+  await h.chrome.permissions.remove({origins: ['https://unrelated.test/*']});
+  await flush();
+  assert.match(h.el('#context-text').textContent, /field text/);
+
+  await h.chrome.permissions.remove({origins: ['https://example.test/*']});
+  port.onMessage.fire({type: 'provider_selected', provider: 'claude', attachment: 'utf8-text-v1',
+    protocol: 'claude-ask-v4', consent: 'claude-cli-v2'});
+  await flush();
+  assert.deepEqual(port.sent.map(m => m.type), ['select_provider']);
+  assert.match(h.el('#status').textContent, /Site access changed/);
+  assert.doesNotMatch(h.el('#context-text').textContent, /field text/);
+  assert.equal(h.el('#transcript').children.length, 0);
+});
+
+test('Preview selection listeners stop on disconnect and on a failed post', () => {
+  const onConnect = event();
+  const listeners = new Set();
+  const sandbox = {
+    chrome: {runtime: {onConnect}},
+    location: new URL('https://example.test/'),
+    window: {getSelection: () => null},
+    document: {title: 'Fixture',
+      addEventListener(name, listener) { listeners.add(listener); },
+      removeEventListener(name, listener) { listeners.delete(listener); }},
+  };
+  vm.runInNewContext(previewSource.replace(/^export /gm, '') +
+    '\ninstallPreview(previewChannel, "input"); installPreview(previewChannel, "input");', sandbox);
+  const port = {name: 'contextbridge-page-preview', onDisconnect: event(), postMessage() {}};
+  onConnect.fire(port);
+  assert.equal(listeners.size, 1);
+  port.onDisconnect.fire();
+  assert.equal(listeners.size, 0);
+  onConnect.fire(port);
+  port.postMessage = () => { throw new Error('Disconnected port'); };
+  for (const listener of listeners) listener();
+  assert.equal(listeners.size, 0);
+});
 
 test('Agent selection and file picking stay local until Send', async () => {
   const h = harness(['new']);

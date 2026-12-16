@@ -15,7 +15,7 @@ import {providers, verifyProviders} from './provider_browser_case.mjs';
 const repo = resolve(import.meta.dirname, '..');
 const {values, positionals} = parseArgs({
   options: {'live-claude': {type: 'string'}, forms: {type: 'boolean'}, 'batch-forms': {type: 'boolean'},
-    mail: {type:'boolean'}, providers: {type:'boolean'}, 'live-provider': {type:'string'}}, allowPositionals: true,
+    access: {type: 'boolean'}, mail: {type:'boolean'}, providers: {type:'boolean'}, 'live-provider': {type:'string'}}, allowPositionals: true,
 });
 const [binary = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   python = '/usr/bin/python3'] = positionals;
@@ -25,7 +25,7 @@ const forms = values.forms || batch;
 const liveProvider = values['live-provider'];
 if (liveProvider !== undefined) assert.ok(providers.includes(liveProvider), 'Choose codex, claude, agy or copilot');
 const providerRun = values.providers || liveProvider;
-const modes = [values.mail, values.providers, liveProvider, forms || liveClaude];
+const modes = [values.access, values.mail, values.providers, liveProvider, forms || liveClaude];
 assert.ok(modes.filter(Boolean).length <= 1, 'Choose a single test mode');
 const live = liveClaude || liveProvider;
 if (liveProvider) console.log(`Live ${liveProvider}: three synthetic requests using the installed CLI and its sign-in.`);
@@ -61,6 +61,15 @@ const fakeHost = resolve(root, 'tests', 'field_fake_host.py');
 const manifestDir = resolve(profile, 'NativeMessagingHosts');
 await mkdir(manifestDir, {recursive: true});
 await cp(resolve(repo, 'extension'), extension, {recursive: true});
+if (values.access) {
+  // Simulate an approved host without interacting with browser permission dialogs.
+  const path = resolve(extension, 'manifest.json');
+  const manifest = JSON.parse(await readFile(path, 'utf8'));
+  assert.ok(!manifest.host_permissions?.length);
+  assert.ok(manifest.optional_host_permissions.includes('http://*/*'));
+  manifest.host_permissions = ['http://localhost/*'];
+  await writeFile(path, JSON.stringify(manifest));
+}
 // Only the disposable extension sees the local test draft as a Gmail or Outlook body.
 if (!forms && !live && !providerRun) {
   await writeFile(resolve(extension, 'field.js'), fieldSource.replace(
@@ -208,6 +217,7 @@ try {
   };
   const focus = async (id, range) => {
     await call('Target.activateTarget', {targetId});
+    await wait(() => js('document.visibilityState === "visible"'), 'visible test page');
     await js(`(() => {
       const el = document.getElementById(${JSON.stringify(id)});
       el.focus();
@@ -226,14 +236,40 @@ try {
   const suggest = instruction => submit(instruction, '#suggest-edit');
   const propose = async (instruction = 'rewrite') => {
     await suggest(instruction);
-    await wait(() => shown('#edit-review'), 'edit review');
+    await wait(() => shown('#edit-review'), 'edit review').catch(async error => {
+      throw new Error(error.message + '. Panel status: ' + await text('#status') + ' / ' + await text('#context-source'));
+    });
   };
   const value = () => js('document.querySelector("#field").value');
   const original = 'first line\n  selected line\nlast line';
   const replacement = 'replacement\n  second line';
   await wait(async () => await text('#context-source') === 'Page text', 'page preview');
   const mailUI = {js, ui, click, focus, wait, shown, text, status, propose, replacement, page, call, product, logs};
-  if (values.mail) {
+  if (values.access) {
+    const originalTitle = await js('document.title');
+    assert.equal(await text('#site-access-mode'), 'On click');
+    assert.equal(await text('#remember-site'), 'Remember 127.0.0.1');
+    assert.ok(await shown('#remember-site'));
+    assert.ok(await shown('#allow-all-sites'));
+    const second = await call('Target.createTarget', {url: url + '?second'});
+    await wait(async () => /toolbar/i.test(await text('#context-text')), 'new tab requires access');
+    assert.ok(!await shown('#remember-site'));
+    const approved = await call('Target.createTarget', {url: url.replace('127.0.0.1', 'localhost')});
+    const approvedSession = await attach(approved.targetId);
+    await wait(() => evaluate(approvedSession, '!!document.querySelector("#field")'), 'approved site');
+    await wait(async () => await text('#context-text') === originalTitle, 'automatic site preview');
+    assert.equal(await text('#site-access-mode'), 'Remembered here');
+    assert.ok(!await shown('#remember-site'));
+    assert.match(await text('#site-grants'), /localhost/);
+    await evaluate(approvedSession, 'document.title = "Approved tab"');
+    await call('Target.activateTarget', {targetId: second.targetId});
+    await wait(async () => /toolbar/i.test(await text('#context-text')), 'clear previous preview');
+    await call('Target.activateTarget', {targetId: approved.targetId});
+    await wait(async () => await text('#context-text') === 'Approved tab', 'restore approved site');
+    await call('Target.activateTarget', {targetId});
+    await wait(async () => await text('#context-text') === originalTitle, 'restore toolbar grant');
+    console.log(`${product}: automatic site access and per-tab toolbar grants passed.`);
+  } else if (values.mail) {
     await verifyMail(mailUI);
   } else if (providerRun) {
     await verifyProviders({product, liveProvider, js, ui, click, text, shown, logs, submit, capture, propose, until,
