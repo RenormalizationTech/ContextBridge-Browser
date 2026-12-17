@@ -15,7 +15,17 @@ The product goal is to help users decide exactly what to share with an interacti
 7. **Public distribution.** Package the helper and verify install, updates and each supported workflow in Chrome and Edge before public distribution.
 8. **Rich replies (complete).** The panel renders Markdown, code, tables, LaTeX and static SVG diagrams locally. Users can copy replies and download diagrams or code. External images remain links. Running simulations and retrieving local files from reply paths are outside scope.
 
+## v0.2.2 — Redesigned chat and rich replies
+
+- The Soft Emerald panel gives conversations more space. Choose an agent, model and effort from the header. Settings include light and dark themes, compact spacing and site access.
+- Completed replies render Markdown, LaTeX, tables and highlighted code. Copy the original reply or individual code blocks.
+- Preview, expand and download basic SVG diagrams. Save code snippets directly from the reply. External images stay links, and the renderer never runs generated code.
+
+This update adds no browser permissions. Tab switches still start a fresh chat. See [diagrams and downloads](README.md#diagrams-and-downloads) for supported formats and limits.
+
 ## Current milestone and verification
+
+**v0.2.2 release checks.** All 132 JavaScript and 266 Python tests passed, including the opt-in macOS supervisor check run separately. The sandbox smoke test passed. A clean offline build reproduced the bundled renderer, fonts and licenses byte for byte.
 
 **Local regression coverage.** `node tests/verify_browser.mjs` passed both site-access checks, all eight provider combinations and all four mail combinations in Chrome 159 and Edge 159. The disposable profiles use simulated providers and editors. Tests check selection, file context, follow-up continuity, model and effort routing, cancellation and recovery, provider changes, rejected handshakes and separate edit sessions. Shared Gmail and Outlook checks cover review, protected content, stale drafts and one-time application. [Browser test commands](README.md#site-access-provider-and-mail-verification)
 

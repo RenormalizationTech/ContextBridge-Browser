@@ -92,7 +92,7 @@ class Session:
 
     def begin(self, ready):
         self.call("initialize", {
-            "clientInfo": {"name": "contextbridge_browser", "title": "ContextBridge", "version": "0.2.1"},
+            "clientInfo": {"name": "contextbridge_browser", "title": "ContextBridge", "version": "0.2.2"},
             "capabilities": {"experimentalApi": True},
         }, lambda _result: self.initialized(ready))
 

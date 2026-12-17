@@ -2,7 +2,7 @@
 
 ContextBridge Browser lets you ask your installed Codex, Claude Code, Antigravity or GitHub Copilot CLI about the current tab in Chrome or Microsoft Edge on macOS. The side panel streams the answer and keeps follow-up questions in the same chat. Each CLI uses its usual sign-in.
 
-**Ask** answers questions about page text, a selection, or an explicitly captured field. Completed replies support [diagrams and downloads](#diagrams-and-downloads). **Suggest edit** prepares a reviewed replacement for a captured field. **Fill form** matches supplied facts to supported form questions for review. The Overleaf and Google Colab adapters also support explicitly reviewed recompile and run actions. [Roadmap](plan.md#roadmap)
+**Ask** answers questions about page text, a selection, or an explicitly captured field. Completed replies support [diagrams and downloads](#diagrams-and-downloads). **Suggest edit** prepares a reviewed replacement for a captured field. **Fill form** matches supplied facts to supported form questions for review. The Overleaf and Google Colab adapters also support explicitly reviewed recompile and run actions. [Release notes for v0.2.2](plan.md#v022--redesigned-chat-and-rich-replies) · [Roadmap](plan.md#roadmap)
 
 ## Set up the demo
 
