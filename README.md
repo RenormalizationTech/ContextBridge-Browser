@@ -32,22 +32,26 @@ Each conversation starts in a private working directory under `~/.ContextBridge_
 ## Use the panel
 
 1. Open an HTTP or HTTPS page and click **ContextBridge** in the browser’s extensions menu or toolbar to grant access to the active tab.
-2. Use the **Agent** menu at the top to pick a provider. Expand **Model & effort** to see the choices reported by the selected CLI. Claude Code, Antigravity and Copilot apply your selections when a chat starts. Use **New chat** to change them. Codex also supports changing settings mid-chat and saves its preferences in the browser profile.
+2. Click the agent name at the top to choose an agent, model or reasoning effort. Switching agents starts a new chat. You can leave the model and effort at their defaults. Claude Code, Antigravity and Copilot apply your selections when a chat starts. Use **New chat** to change them. Codex also supports changing settings mid-chat and saves its preferences in the browser profile.
 3. Select a paragraph if you want to send an excerpt. The preview above the question box updates as you select or clear text.
-4. To include a file, click **Attach file**. If you use **Choose project folder** first, the attachment must come from that folder. You can remove the file before sending.
+4. To include a file, click the paperclip (**Attach file**). If you use **+** → **Choose project folder** first, the attachment must come from that folder. You can remove the file before sending.
 5. Click **Send** or press **Enter**, **⌘+Enter**, or **Ctrl+Enter** to share your question, page context, and any selected file with the current agent. For Claude Code, Antigravity, and GitHub Copilot, the first send on each chat connection grants consent after the helper confirms the provider protocol. Ask uses the installed CLI whenever it supports the required chat interface. Use **Shift+Enter** for a new line, **Cancel** to stop a response, or **New chat** to start over.
 
-If the selected CLI cannot be found, the panel shows its name and the helper registration option for its executable. If a provider reports a login failure, the panel shows its terminal sign-in command. Sign in, then retry the question or reopen **Model & effort**.
+If the selected CLI cannot be found, the panel shows its name and the helper registration option for its executable. If a provider reports a login failure, the panel shows its terminal sign-in command. Sign in, then retry the question or reopen the agent menu.
 
 In page Ask, reloading on the same origin keeps the conversation and updates the preview. A reload or navigation clears a captured field or form and its conversation. Switching tabs or origins starts a new conversation. Click the toolbar icon on the new page if the panel asks for access.
 
+Use the sliders in the header to choose **System**, **Light** or **Dark** and toggle **Compact spacing**. The browser profile remembers these choices.
+
+Replies currently appear as plain text. Markdown syntax and screenshot references appear as text. See the [roadmap](plan.md#roadmap) for planned rendering support.
+
 ### Site access
 
-Open **Site access** above the page preview to choose how ContextBridge connects to websites.
+Click the lock and access label beside the page preview or the sliders in the header. The label shows what access the extension has for the current page.
 
-- **On click** is the default. Click the toolbar icon to grant temporary access to the current tab.
-- **Remember** followed by the hostname saves access for the current protocol and hostname across tabs. If the browser hides the address, click the toolbar icon first. For example, allowing `https://mail.google.com` covers other Gmail tabs. Other Google hosts require their own permission.
-- **Allow all websites** requests access to all supported HTTP and HTTPS sites. Browser settings pages and other protected pages remain unavailable.
+- **No access** means the panel has no access to the current page. On a supported website, click the extension toolbar icon to grant **Temporary access** to this tab. Clicking the label itself only opens settings.
+- **Remember** followed by the hostname saves access for the current protocol and hostname across tabs. The label changes to **Site remembered**. If the browser hides the address, click the toolbar icon first. For example, allowing `https://mail.google.com` covers other Gmail tabs. Other Google hosts require their own permission.
+- **Allow all websites** requests access to all supported HTTP and HTTPS sites. The label changes to **All sites allowed**. Browser settings pages and other protected pages remain unavailable.
 
 Choose **Revoke** beside a saved permission to remove it. The browser can keep a separate temporary toolbar grant until you close that tab or leave its origin. While the panel is open, switching to an authorized tab updates the preview automatically. Switching tabs starts a fresh conversation. The preview stays local until you send a request.
 
@@ -89,7 +93,7 @@ For plain fields, the extension writes literal text and dispatches an input even
 
 ## Fill a form with supplied facts
 
-1. On the page, focus a control inside the form. In the panel, click **Fill form**.
+1. On the page, focus a control inside the form. In the composer, choose **+** → **Fill form**.
 2. Enter one fact per line as `Label: value`. JSON-quoted strings allow multiline values using `\n`. Click **Preview questions and facts**. The preview is the exact context sent by **Send for matching**, including the captured questions, displayed choice labels, and supplied facts. Existing answers, internal option values, and other page or project content stay local.
 3. Review each question, answer, and source. A missing fact leaves the row unchecked. You can omit any row or enter your own answer and select that row. **Apply selected answers once** writes the selected values to the captured form. The panel reports invalid answers, captured required fields that still need attention, and any verified writes if a site change interrupts Apply. Review the page and submit it yourself.
 
@@ -165,6 +169,6 @@ For a single signed-in provider run, use `node tests/field_browser.mjs --live-pr
 
 The [project-reader notes](native/experimental/PROJECT_READER.md#opt-in-sandbox-fixture-probe) describe a separate opt-in fixture-only sandbox test. The [Copilot Edge probe notes](tests/EDGE_COPILOT_BROWSER.md) record a retired SDK experiment. They describe a different authentication path from the current CLI bridge.
 
-For a manual browser check, send a question with a paragraph selected, clear the selection and ask about another part of the page, then reload the page and send a follow-up. Open **Model & effort** for each provider before its first message. Check that switching models updates the effort choices. For Codex, also try changing settings mid-conversation. With access set to **On click**, open a fresh tab and confirm the panel asks for access. Click the toolbar, remember the site and approve the prompt. Open a second tab on that site and verify the preview updates automatically. Revoke the site and verify a fresh tab requires a click. In a disposable profile, repeat with **Allow all websites**, checking both denial and approval across two sites. Switch providers and confirm the project and pending attachment clear. Repeat in Chrome and Edge.
+For a manual browser check, send a question with a paragraph selected, clear the selection and ask about another part of the page, then reload the page and send a follow-up. Check model and effort in the agent menu for each provider before its first message. Check that switching models updates the effort choices. For Codex, also try changing settings mid-conversation. With access set to **Temporary access**, open a fresh tab and confirm the panel asks for access. Click the toolbar, remember the site and approve the prompt. Open a second tab on that site and verify the preview updates automatically. Revoke the site and verify a fresh tab requires a click. In a disposable profile, repeat with **Allow all websites**, checking both denial and approval across two sites. Switch providers and confirm the project and pending attachment clear. Repeat in Chrome and Edge.
 
 Each Codex browser connection starts an app-server in a fresh working folder with read-only thread permissions. Run the normal Codex CLI to sign in or renew your login, then reopen the panel.

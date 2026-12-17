@@ -18,7 +18,8 @@ export async function verifyProviders({product, liveProvider, js, ui, click, tex
     assert.ok(pattern.test(status), 'Unexpected provider status, expected ' + pattern);
   };
   const chooseSettings = async name => {
-    await ui('document.querySelector("#model-settings").open = true');
+    await click('#model-settings > summary');
+    assert.equal(await ui('document.querySelector("#model-settings").open'), true);
     await until(() => ui('!document.querySelector("#model").disabled'), 'model catalog', timeout);
     const model = await ui(`(() => {
       const options = [...document.querySelector('#model').options];
@@ -33,6 +34,10 @@ export async function verifyProviders({product, liveProvider, js, ui, click, tex
     })()`);
     if (effort) await change('#effort', effort);
     if (!liveProvider) assert.deepEqual([model, effort], [name + '-plus', 'high']);
+    const selection = await ui(`['#provider', '#model', '#effort'].map(id => document.querySelector(id))
+      .filter(select => select.value).map(select => select.selectedOptions[0].textContent).join(' · ')`);
+    assert.equal(await text('#agent-label'), selection);
+    await click('#model-settings > summary');
     return {model, effort};
   };
 

@@ -236,7 +236,7 @@ test('Manifest declares optional HTTP(S) access and defaults to the toolbar gran
   const h = harness([], {enforceSiteAccess: true});
   h.tab.url = 'https://example.test:8443/editor?private=query#selection';
   await flush();
-  assert.equal(h.el('#site-access-mode').textContent, 'On click');
+  assert.equal(h.el('#site-access-mode').textContent, 'No access');
   assert.equal(h.el('#remember-site').hidden, true);
   assert.match(h.el('#context-text').textContent, /toolbar icon/);
   assert.deepEqual(h.state.previews, []);
@@ -246,6 +246,12 @@ test('Manifest declares optional HTTP(S) access and defaults to the toolbar gran
   await flush();
   assert.equal(h.el('#remember-site').textContent, 'Remember example.test');
   assert.equal(h.el('#remember-site').hidden, false);
+  h.chrome.tabs.onUpdated.fire(h.tab.id, {status: 'loading'}, h.tab);
+  await flush();
+  assert.equal(h.el('#site-access-mode').textContent, 'Checking access');
+  h.chrome.tabs.onUpdated.fire(h.tab.id, {status: 'complete'}, h.tab);
+  await flush();
+  assert.equal(h.el('#site-access-mode').textContent, 'Temporary access');
   h.state.denyRequest = true;
   const remember = h.el('#remember-site').events.click;
   const denied = remember();
@@ -253,12 +259,12 @@ test('Manifest declares optional HTTP(S) access and defaults to the toolbar gran
   await denied;
   await flush();
   assert.match(h.el('#site-access-status').textContent, /wasn’t granted/);
-  assert.equal(h.el('#site-access-mode').textContent, 'On click');
+  assert.equal(h.el('#site-access-mode').textContent, 'Temporary access');
 
   h.state.denyRequest = false;
   await remember();
   await flush();
-  assert.equal(h.el('#site-access-mode').textContent, 'Remembered here');
+  assert.equal(h.el('#site-access-mode').textContent, 'Site remembered');
   assert.equal(h.el('#remember-site').hidden, true);
   assert.equal(h.el('#site-grants').children[0].children[0].textContent, 'https://example.test');
 
@@ -273,11 +279,11 @@ test('Manifest declares optional HTTP(S) access and defaults to the toolbar gran
   await h.el('#site-grants').children[0].children[1].events.click();
   await flush();
   assert.equal(h.el('#site-grants').hidden, true);
-  assert.equal(h.el('#site-access-mode').textContent, 'On click');
+  assert.equal(h.el('#site-access-mode').textContent, 'No access');
   assert.match(h.el('#context-text').textContent, /toolbar icon/);
 });
 
-test('All websites is an explicit opt-in and its revocation keeps saved site grants', async () => {
+test('All-sites access is an explicit opt-in and its revocation keeps saved site grants', async () => {
   const h = harness(['new'], {enforceSiteAccess: true});
   await h.chrome.permissions.request({origins: ['https://example.test/*']});
   await flush();
@@ -285,7 +291,7 @@ test('All websites is an explicit opt-in and its revocation keeps saved site gra
   await h.el('#allow-all-sites').events.click();
   await flush();
   assert.deepEqual(h.state.permissionCalls.at(-1), ['request', manifest.optional_host_permissions]);
-  assert.equal(h.el('#site-access-mode').textContent, 'All websites');
+  assert.equal(h.el('#site-access-mode').textContent, 'All sites allowed');
   assert.equal(h.el('#allow-all-sites').hidden, true);
   assert.equal(h.el('#transcript').children.length, 2);
   await h.submit();
@@ -309,8 +315,21 @@ test('All websites is an explicit opt-in and its revocation keeps saved site gra
   h.tab.url = 'https://example.test/';
   h.chrome.tabs.onUpdated.fire(h.tab.id, {status: 'complete'}, h.tab);
   await flush();
-  assert.equal(h.el('#site-access-mode').textContent, 'Remembered here');
+  assert.equal(h.el('#site-access-mode').textContent, 'Site remembered');
   assert.equal(h.state.previewPorts.at(-1).options.documentId, `preview-${h.tab.id}`);
+});
+
+test('Leaving a project tab preserves the field recapture notice', async () => {
+  const h = harness([]);
+  await flush();
+  await h.el('#project-choose').events.click();
+  assert.equal(h.el('#project-status').hidden, false);
+  await h.el('#field-capture').events.click();
+  h.tab.id++;
+  h.chrome.tabs.onActivated.fire({windowId: 1, tabId: h.tab.id});
+  await flush();
+  assert.equal(h.el('#project-status').hidden, true);
+  assert.match(h.el('#status').textContent, /active tab changed/);
 });
 
 test('Restricted pages and obsolete preview injections cannot offer a site grant', async () => {
@@ -326,13 +345,16 @@ test('Restricted pages and obsolete preview injections cannot offer a site grant
   await flush();
   assert.equal(h.state.previewPorts.length, 0);
   assert.equal(h.el('#remember-site').hidden, true);
+  assert.equal(h.el('#site-access-mode').textContent, 'No access');
   assert.match(h.el('#context-text').textContent, /can’t access this page/);
 
   h.tab.url = 'https://chromewebstore.google.com/';
   h.state.restricted = true;
+  await h.chrome.permissions.request({origins: manifest.optional_host_permissions});
   h.clickToolbar();
   await flush();
   assert.equal(h.el('#remember-site').hidden, true);
+  assert.equal(h.el('#site-access-mode').textContent, 'No access');
   assert.match(h.el('#context-text').textContent, /can’t access this page/);
 });
 

@@ -194,6 +194,8 @@ export async function verifyBatchForms({js, ui, text, shown, click, status, logs
   })()`);
   async function captureForm() {
     await focus('display-name');
+    await click('#tools > summary');
+    await wait(() => ui('document.querySelector("#tools").open'), 'tools menu');
     await click('#form-capture');
     await wait(() => shown('#form-workflow'), 'captured native form');
   }

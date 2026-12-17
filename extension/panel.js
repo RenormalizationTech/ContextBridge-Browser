@@ -293,6 +293,7 @@ function renderFieldControls() {
     shortcuts.textContent = "Enter to draft a reply · Shift+Enter for a new line";
     suggestEdit.title = "Share the previewed messages and draft with " + providerLabel(provider.value);
   }
+  question.title = shortcuts.hidden ? "" : shortcuts.textContent;
   send.title = `Share your question, current context, and any attached file with ${providerLabel(provider.value)}`;
 }
 
@@ -930,7 +931,6 @@ function providerLabel(name) {
 }
 
 function renderProvider() {
-  modelSettings.hidden = false;
   localAccess.hidden = provider.value !== "agy";
 }
 
@@ -1011,12 +1011,11 @@ projectFile.addEventListener("click", async () => {
 projectClear.addEventListener("click", () => {
   project = undefined;
   newChat("Project closed. Start a new chat.");
-  projectChoose.focus();
+  question.focus();
 });
 
 function renderBusy(active, canCancel = active) {
   busy = active;
-  send.disabled = active;
   cancel.hidden = !canCancel;
   cancel.disabled = false;
   setSettingsBusy(active, Boolean(scope && provider.value !== "codex"));
@@ -1179,7 +1178,10 @@ function renderSiteAccess() {
     broad.includes("*://*/*") || broad.includes("<all_urls>");
   const url = website(pageTab?.url);
   const saved = url && origins.some(pattern => matchesWebsite(pattern, url));
-  accessMode.textContent = all ? "All websites" : saved ? "Remembered here" : "On click";
+  // A saved grant alone does not mean the browser permits this page.
+  if (preview) {
+    accessMode.textContent = all ? "All sites allowed" : saved ? "Site remembered" : "Temporary access";
+  }
   rememberSite.hidden = !rememberPattern || Boolean(saved);
   rememberSite.disabled = changingAccess || !grantedOrigins;
   if (rememberPattern) rememberSite.textContent = `Remember ${url.hostname}`;
@@ -1253,18 +1255,19 @@ function setContextCollapsed(collapsed) {
 
 contextExpand.addEventListener("click", () => setContextCollapsed(!contextText.hidden));
 
-function clearPreview(text) {
+function clearPreview(text, accessLabel = "No access") {
   previewVersion += 1;
   const previous = preview;
   preview = undefined;
   rememberPattern = undefined;
   rememberSite.hidden = true;
+  accessMode.textContent = accessLabel;
   previous?.disconnect();
   if (!fieldOnly) showContext("Page context", text);
 }
 
 async function refreshPreview(loading = false) {
-  clearPreview(loading ? "Waiting for the page to load…" : "Checking the current tab…");
+  clearPreview(loading ? "Waiting for the page to load…" : "Checking the current tab…", "Checking access");
   const version = previewVersion;
   try {
     const [tab, grants] = await Promise.all([
@@ -1281,6 +1284,7 @@ async function refreshPreview(loading = false) {
       return;
     }
     if (tab?.id == null || !tab.url) {
+      accessMode.textContent = "No access";
       if (!fieldOnly) showContext("Page context", tabHint);
       return;
     }
@@ -1310,7 +1314,7 @@ async function refreshPreview(loading = false) {
       if (preview === connection) clearPreview(restrictedPage);
     });
   } catch {
-    if (version === previewVersion && !fieldOnly) showContext("Page context", restrictedPage);
+    if (version === previewVersion) clearPreview(restrictedPage);
   }
 }
 
@@ -1680,12 +1684,11 @@ reset.addEventListener("click", () => {
 });
 
 function activeTabChanged(tabId) {
+  const leftProject = project && tabId !== project.tabId;
+  if (leftProject) project = undefined;
   if (fieldOnly) newChat("The active tab changed. Capture a field to continue.");
-  clearAttachment();
-  if (project && tabId !== project.tabId) {
-    project = undefined;
-    newChat();
-  } else if (scope ? tabId !== scope.tabId : busy) newChat();
+  else if (leftProject || (scope ? tabId !== scope.tabId : busy)) newChat();
+  else clearAttachment();
   void refreshPreview();
 }
 
