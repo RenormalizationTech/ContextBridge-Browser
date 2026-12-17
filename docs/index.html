@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Use your installed CLI agent in Chrome or Edge on macOS. Ask about a selection, review a replacement and choose what to share.">
+  <title>ContextBridge Browser · A side panel for your CLI agent</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="demo.js" defer></script>
+</head>
+<body>
+<header id="top">
+  <a class="brand" href="#top"><svg aria-hidden="true" viewBox="0 0 40 40" width="36" height="36">
+    <rect width="40" height="40" rx="11" fill="#086452"/>
+    <path d="M7 27V14m26 13V14M7 23c7-13 19-13 26 0M7 27c7-12 19-12 26 0" stroke="#c5f9de" fill="none" stroke-width="2.2" stroke-linecap="round"/>
+  </svg>ContextBridge</a>
+  <nav aria-label="Main"><a href="#setup">Install</a><a href="#workflows">Workflows</a><a href="#privacy">Privacy</a><a href="https://github.com/RenormalizationTech/ContextBridge-Browser">GitHub ↗</a></nav>
+</header>
+<main>
+<section class="hero" aria-labelledby="title">
+  <div class="intro">
+    <div class="tag">macOS developer preview</div>
+    <h1 id="title">Ask about a page.<br><em>Review the edit.</em></h1>
+    <p class="lead">Bring Codex, Claude Code, Antigravity or GitHub Copilot into a Chrome or Edge side panel. Choose what to share and check each change before it reaches the page.</p>
+    <a class="action" href="#setup">Install on macOS <span>↓</span></a>
+    <a class="guide" href="https://github.com/RenormalizationTech/ContextBridge-Browser/blob/main/GUIDE.md">User guide ↗</a>
+    <div class="example">
+      <h2>Walk through a research question</h2>
+      <div id="steps" role="group" aria-label="Screenshot steps" hidden>
+        <button type="button" aria-pressed="false" data-image="selection">1. Select</button>
+        <button type="button" aria-pressed="true" data-image="answer">2. Ask</button>
+        <button type="button" aria-pressed="false" data-image="review">3. Review</button>
+      </div>
+      <p id="story" aria-live="polite">Does the study show cause and effect? The answer compares the two groups and explains why the evidence is limited.</p>
+    </div>
+  </div>
+  <figure>
+    <a id="zoom" href="assets/answer.png" aria-label="Open full-size screenshot"><img id="panel" src="assets/answer.png" width="800" height="1560" alt="The panel compares water retention in shaded and open plots and flags the lack of random assignment."></a>
+    <figcaption>Actual panel · Fictional study · Simulated replies</figcaption>
+  </figure>
+</section>
+<section id="setup" class="split">
+  <div><div class="tag">01 / Get started</div><h2>Set up once.</h2><p>You’ll need macOS, Python 3.9 or newer and one supported standalone CLI. Sign in to the CLI in your terminal first.</p></div>
+  <ol>
+    <li><h3>Register the shared helper</h3><a href="https://github.com/RenormalizationTech/ContextBridge-Browser/archive/refs/tags/v0.3.1.zip">Download the v0.3.1 source ZIP</a> and extract it somewhere permanent. Double-click <b>Install.command</b>. Setup detects installed agents and registers one helper for Chrome and Edge. If macOS blocks the unsigned script, review the source and use the Terminal option below.
+      <details><summary>Prefer Terminal?</summary>Run this from the extracted folder.<pre>python3 -B native/register.py --install-helper-copy</pre></details>
+    </li>
+    <li><h3>Load the extension</h3>Open <code>chrome://extensions</code> or <code>edge://extensions</code>. Enable <b>Developer mode</b>, choose <b>Load unpacked</b> and select the extracted <code>extension/</code> folder.
+      <details><summary>Updates and removal</summary>After updating, rerun <b>Install.command</b> and reload the extension. To remove the helper for both browsers, run <b>Uninstall.command</b> and type <code>yes</code>. Remove the extension separately in each browser. Uninstall stops if a registration or launcher is unrecognized. Older or modified helper copies with a different file layout are left in place.</details>
+    </li>
+    <li><h3>Try the example</h3>Click the extension icon on this page and choose your agent in the panel header. Select the passage below, confirm the preview says <b>Selection</b> and ask “Does this support a causal claim?” Your chosen provider receives the request when you send it.
+      <blockquote>After one week, shaded plots retained 72% of the water added. Open plots retained 54%. The plots were observed without random assignment.</blockquote>
+      <label for="sample">Study summary</label>
+      <textarea id="sample" rows="2" autocomplete="off">Shade caused the soil to retain more water.</textarea>
+      Select the sentence in the box, choose <b>Capture field</b> and ask for a more cautious claim with <b>Suggest edit</b>. Review the original and replacement before choosing <b>Apply once</b>. Reload to reset this example.
+    </li>
+  </ol>
+</section>
+<section id="workflows" class="split">
+  <div><div class="tag">02 / Workflows</div><h2>Choose the context.</h2><p>Each tab can have its own chat. Switching tabs stops an unfinished reply and clears pending captures and approvals.</p></div>
+  <div class="faqs">
+    <details open><summary>Webpages and follow-ups</summary><p>Highlight text to ask about a passage. Without a selection, <b>Page text</b> can include up to 24,000 characters of rendered text, including content below the fold. Replies can display equations, tables, code and simple diagrams. External images stay links.</p></details>
+    <details><summary>Overleaf manuscripts</summary><p>In Code mode, click inside a file and choose <b>Capture field</b> for the full source, or select a passage first. <b>Include full file as context</b> shares the surrounding source, including comments. Only the selection can be replaced. Allow about 120,000 characters for the file and 24,000 for the selection. If the message is too large, share a smaller passage.</p></details>
+    <details><summary>Gmail and Outlook</summary><p>Capture an inline reply. Choose <b>Reply target</b> or <b>Visible thread</b>, check the included messages and remove anything sensitive. Review the draft, then copy or apply it where supported. You send the email yourself.</p></details>
+    <details><summary>Google Colab</summary><p>Capture one code cell or its selected lines. Choose output separately. Running a cell requires approval and executes the whole cell, even if you selected only a few lines.</p></details>
+    <details><summary>Forms</summary><p>Choose <b>Fill form</b>, supply facts and preview the questions. Review or omit individual answers. You handle uploads, attestations and final submission.</p></details>
+  </div>
+</section>
+<section id="privacy" class="split">
+  <div><div class="tag">03 / Privacy</div><h2>Before you send.</h2><p><a href="https://github.com/RenormalizationTech/ContextBridge-Browser/blob/main/GUIDE.md#how-ask-runs">Compare provider controls ↗</a></p></div>
+  <div>
+    <h3>Preview locally</h3><p>Start with temporary access from the toolbar. Remembering a site or granting all-site access is optional. Inspect the preview, especially on pages with private information.</p>
+    <h3>Send through your CLI</h3><p>Your chosen CLI can send context to its provider and retains its operating system permissions. Antigravity can read local files. Approved edits may trigger a site’s autosave immediately.</p>
+    <h3>Understand what remains</h3><p>The panel keeps up to five chats in memory, showing 20 exchanges each. Up to three connections stay open and expire after 15 idle minutes. Closing the panel clears its chat history. Provider and CLI records can persist.</p>
+  </div>
+</section>
+</main>
+<footer><a href="#top">ContextBridge ↑</a><a href="https://github.com/RenormalizationTech/ContextBridge-Browser/blob/main/GUIDE.md#troubleshooting">Troubleshooting</a><a href="https://github.com/RenormalizationTech/ContextBridge-Browser/releases/latest">Release notes ↗</a></footer>
+</body>
+</html>

@@ -1,0 +1,66 @@
+:root { --ink:#132f2c; --green:#086452; --muted:#49625d; --line:#d6e3dc; --mint:#deefe5; }
+* { box-sizing:border-box }
+body { margin:0; padding:0 5vw; background:#fcfcf8; color:var(--ink); font:16px/1.58 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif }
+header,main,footer { max-width:1120px; margin:auto }
+header,footer,nav,.brand,#steps:not([hidden]) { display:flex; align-items:center; gap:clamp(12px,2.5vw,36px) }
+header,footer { justify-content:space-between; padding:22px 0; font-size:14px; font-weight:550 }
+header { border-bottom:1px solid var(--line) }
+a { color:var(--green); text-underline-offset:4px }
+a:hover { text-decoration-thickness:2px }
+nav a,.brand,footer a { color:var(--ink); text-decoration:none }
+nav a:hover,footer a:hover { text-decoration:underline }
+.brand { gap:10px; font-weight:680; font-size:21px; letter-spacing:-.8px }
+.hero,.split { display:grid; align-items:center; grid-template-columns:1.18fr 1fr; gap:5%; padding:46px 0 60px }
+.tag { text-transform:uppercase; font:600 12px/1.5 ui-monospace,monospace; letter-spacing:1.4px; color:var(--green) }
+h1,h2 { font:normal clamp(44px,5.55vw,76px)/1.04 Georgia,serif; letter-spacing:-.055em; margin:22px 0 }
+em { color:var(--green) }
+p { color:var(--muted); margin:10px 0 22px }
+.lead { font-size:clamp(17px,1.48vw,20px); max-width:500px; margin:22px 0 30px }
+.action,.guide { font-size:15px; font-weight:600 }
+.action { display:inline-block; background:var(--green); color:white; text-decoration:none; padding:13px 19px; border-radius:9px; margin-right:20px }
+.action:hover { background:#064b41 }
+.action span { margin-left:12px }
+.example { margin-top:44px; max-width:480px; border-top:1px solid var(--line); padding-top:22px }
+.example h2,h3 { font:650 18px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; letter-spacing:-.4px; margin:0 0 10px }
+#steps:not([hidden]) { gap:6px; flex-wrap:wrap; margin:14px 0 }
+button { background:transparent; color:var(--green); padding:8px 14px; border:1px solid #b7cfc3; border-radius:30px; font:inherit; font-size:14px; font-weight:600; cursor:pointer }
+button[aria-pressed=true] { background:var(--green); color:white; border-color:var(--green) }
+button:hover { box-shadow:0 0 0 2px #a3d9be }
+#story { font-size:15px; min-height:4.8em; margin-bottom:0 }
+figure { margin:0; text-align:center; border-radius:28px; background:radial-gradient(#a6cdbd80 .9px,transparent 1px) 0 0/16px 16px,linear-gradient(145deg,#e8f5ea,#c5e5d9); padding:32px 12px 18px }
+#zoom { display:block; width:min(90%,324px); margin:auto }
+img { display:block; width:100%; height:auto; border:1px solid #afcabc; border-radius:14px; box-shadow:0 14px 32px #0e493621 }
+figcaption { margin-top:17px; font-size:12px; color:#32594f }
+.split { border-top:1px solid var(--line); grid-template-columns:36% minmax(0,1fr); gap:9%; padding:76px 0; align-items:start }
+h2 { font-size:clamp(36px,3.8vw,48px); margin:14px 0 20px }
+ol { margin:0; padding-left:24px }
+li { padding-left:10px }
+li::marker { color:var(--green); font-weight:bold }
+li+li { margin-top:30px }
+code,pre { font-size:14px; overflow-wrap:anywhere }
+pre,blockquote,textarea { display:block; margin:12px 0; padding:14px; background:#edf4ee; border-radius:8px; white-space:pre-wrap }
+blockquote { font:20px/1.45 Georgia,serif; border-left:3px solid var(--green); padding:20px }
+textarea { width:100%; border:1px solid #9abbad; color:inherit; background:white; font:inherit; resize:vertical }
+label { font-weight:600 }
+details { border-bottom:1px solid var(--line) }
+summary { padding:12px 0; cursor:pointer; font-weight:600 }
+summary::marker { color:var(--green) }
+.faqs summary { font-size:19px; padding:17px 0 }
+footer { border-top:1px solid var(--line); padding:28px 0; flex-wrap:wrap }
+@media(max-width:800px) {
+  body { padding:0 6vw }
+  header { flex-wrap:wrap; gap:16px }
+  .hero,.split { grid-template-columns:100%; gap:24px; padding:38px 0 }
+  nav { width:100%; justify-content:space-between }
+  .example { margin-top:30px }
+  #story { min-height:0 }
+  .split p:last-child { margin-bottom:0 }
+  figure { padding:20px 5px 14px }
+  h1 { font-size:clamp(36px,10.4vw,62px) }
+}
+@media(max-width:385px) {
+  button { padding:7px 9px }
+  nav,.guide,.action,footer { font-size:13px }
+  .action { margin-right:8px; padding:11px }
+  .brand { font-size:19px }
+}

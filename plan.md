@@ -1,6 +1,6 @@
 # ContextBridge Browser roadmap
 
-**Current position.** Preparing v0.3.0 for release. The user verified per-tab conversations and the Overleaf workflow with full-file context. Next are the installation guide, workflow examples, GitHub Pages and a repository review before public release. Supervised application portal testing remains open.
+**Current position.** [v0.3.1](#v031--macos-setup) adds a shared installer and uninstaller. The user verified per-tab conversations and the Overleaf workflow with full-file context. The [guide](GUIDE.md) and [Pages preview](docs/index.html) are ready for review before publication. Supervised application portal testing remains open.
 
 The product goal is to help users decide exactly what to share with an interactive website. **Capture field** and **Suggest edit** work across ordinary inputs, Overleaf TeX, Colab code, and supported rich editors. Rich editors offer **Copy suggestion** and, for supported writes, **Apply once**. The VS Code extension is the reference for CLI launch, sign-in, and chat behavior.
 
@@ -11,14 +11,20 @@ The product goal is to help users decide exactly what to share with an interacti
 3. **Overleaf.** Ask captures up to 120,000 UTF-16 units of explicit TeX source and reuses large captures on the same live connection. Ask and Suggest edit can optionally include the active file as read-only context for a selected passage. Selection edits remain bounded to 24,000 units. Visible structured diagnostics are captured separately. Suggest edit supports reviewed replacements and a separately approved project recompile. The panel distinguishes fresh errors from a PDF whose compile status is unverified.
 4. **Google Colab.** Ask captures the active code cell, its selection, or its visible plain-text output. Suggest edit supports reviewed replacements and a separately approved run of the captured cell. The panel reports output when execution and output freshness can be verified.
 5. **Online forms and job applications.** Reviewed batch filling is implemented for supported native HTML controls and exercised on a local workshop fixture. It previews questions and supplied facts, shows the source of each proposed value, and allows edits and omissions before Apply. Missing facts and validation failures are surfaced. Verify one real portal under supervision, including portal-specific fields, reviewed uploads, and recognized intermediate steps. The applicant completes attestations and submits the final application directly on the site.
-6. **Tab switching and chat continuity.** v0.2.0 covers optional website access, automatic page preview on authorized tabs, permission management and Chrome and Edge regression checks. v0.3.0 adds [bounded, in-memory conversations](README.md#conversations-by-tab) with Chrome and Edge fixture coverage for same-site isolation, follow-ups, reset and navigation. Persistent restoration and background generation are deferred.
+6. **Tab switching and chat continuity.** v0.2.0 covers optional website access, automatic page preview on authorized tabs, permission management and Chrome and Edge regression checks. v0.3.0 adds [bounded, in-memory conversations](GUIDE.md#conversations-by-tab) with Chrome and Edge fixture coverage for same-site isolation, follow-ups, reset and navigation. Persistent restoration and background generation are deferred.
 7. **Public distribution.** Package the helper and verify install, updates and each supported workflow in Chrome and Edge before public distribution.
 8. **Rich replies (complete).** The panel renders Markdown, code, tables, LaTeX and static SVG diagrams locally. Users can copy replies and download diagrams or code. External images remain links. Running simulations and retrieving local files from reply paths are outside scope.
 
+## v0.3.1 — macOS setup
+
+- **Install.command** detects installed CLI agents and registers one shared helper copy. Terminal registration also supports automatic discovery without Codex.
+- **Uninstall.command** confirms removal of the shared helper. [Setup and removal instructions](GUIDE.md#installation)
+- Finder launch from a browser download remains unverified. The [Terminal option](GUIDE.md#terminal-setup) is available if macOS blocks the unsigned scripts. Python 3.9+ and one signed-in standalone CLI remain prerequisites.
+
 ## v0.3.0 — Tab conversations and Overleaf
 
-- Return to an authorized tab to resume its [Ask conversation](README.md#conversations-by-tab). The panel keeps five chats in memory and up to three live connections. Switching tabs stops unfinished replies.
-- [Capture Overleaf source](README.md#overleaf-and-google-colab) up to 120,000 UTF-16 units. For a selection up to 24,000 units, optionally include the rest of the active file as context. Reviewed edits affect only the selection.
+- Return to an authorized tab to resume its [Ask conversation](GUIDE.md#conversations-by-tab). The panel keeps five chats in memory and up to three live connections. Switching tabs stops unfinished replies.
+- [Capture Overleaf source](GUIDE.md#overleaf-and-google-colab) up to 120,000 UTF-16 units. For a selection up to 24,000 units, optionally include the rest of the active file as context. Reviewed edits affect only the selection.
 - Reload the unpacked extension and start a new chat. If you installed a helper copy, rerun your registration command with `--install-helper-copy`. Direct registrations pick up the changes automatically. No new browser permissions are required.
 
 ## v0.2.2 — Redesigned chat and rich replies
@@ -27,13 +33,15 @@ The product goal is to help users decide exactly what to share with an interacti
 - Completed replies render Markdown, LaTeX, tables and highlighted code. Copy the original reply or individual code blocks.
 - Preview, expand and download basic SVG diagrams. Save code snippets directly from the reply. External images stay links, and the renderer never runs generated code.
 
-This update adds no browser permissions. In v0.2.2, tab switches start a fresh chat. See [diagrams and downloads](README.md#diagrams-and-downloads) for supported formats and limits.
+This update adds no browser permissions. In v0.2.2, tab switches start a fresh chat. See [diagrams and downloads](GUIDE.md#diagrams-and-downloads) for supported formats and limits.
 
 ## Current milestone and verification
 
+**v0.3.1 local checks.** 142 JavaScript and 276 Python tests passed, including the opt-in supervisor test. The sandbox smoke test and Chrome and Edge fixtures passed. An extracted local ZIP in a temporary home verified both registrations, repeat installation, discovery of a later CLI, cancellation and removal. Finder launch from a browser download remains unverified.
+
 **v0.3.0 release checks.** All 142 JavaScript and 271 Python tests passed, including the opt-in macOS supervisor check. The sandbox smoke test passed. A clean offline build reproduced the bundled renderer, fonts and licenses byte for byte.
 
-**Local regression coverage.** `node tests/verify_browser.mjs` passed both site-access checks, all eight provider combinations and all four mail combinations in Chrome 159 and Edge 159. The disposable profiles use simulated providers and editors. Tests check per-tab isolation and reset, selection, file context, follow-up continuity, model and effort routing, cancellation and recovery, provider changes, rejected handshakes and separate edit sessions. Shared Gmail and Outlook checks cover review, protected content, stale drafts and one-time application. [Browser test commands](README.md#site-access-provider-and-mail-verification)
+**Local regression coverage.** `node tests/verify_browser.mjs` passed both site-access checks, all eight provider combinations and all four mail combinations in Chrome 159 and Edge 159. The disposable profiles use simulated providers and editors. Tests check per-tab isolation and reset, selection, file context, follow-up continuity, model and effort routing, cancellation and recovery, provider changes, rejected handshakes and separate edit sessions. Shared Gmail and Outlook checks cover review, protected content, stale drafts and one-time application. [Browser test commands](TESTING.md#site-access-provider-and-mail-verification)
 
 **v0.2.0 permission checks.** The browser fixture preapproves localhost and checks preview changes across authorized and unauthorized tabs. In separate disposable profiles for Chrome 159.0.8154.60 and Edge 159.0.4402.55, the native prompts passed denial, approval and revocation for one host and all websites. A fresh tab on a different test host required a toolbar click with only the first host remembered. The browser regression suite passed twice after waiting for page visibility before field selection.
 
@@ -54,7 +62,7 @@ This update adds no browser permissions. In v0.2.2, tab switches start a fresh c
 | Google Colab | In Edge, captured the active code cell and its `Hello, world!` output. One approved run reported completion and displayed the same output. |
 | Local workshop form | Synthetic providers passed the reviewed batch-fill fixture in Chrome and Edge. Claude Code in Edge matched fictional facts and filled six reviewed answers. The fixture recorded zero submission attempts. |
 
-The live editor checks cover one test project and one Drive notebook. Local fixtures cover stale targets and approvals, missing or ambiguous transitions, changed or identical results, cancellation of observation, and timeouts. Colab iframe, hidden, and rich output remains outside capture. Overleaf reports a PDF without verified compiler status as unverified. **Stop watching** ends panel observation, while interruption remains in the site's own controls. [Panel instructions and verification](README.md#overleaf-and-google-colab)
+The live editor checks cover one test project and one Drive notebook. Local fixtures cover stale targets and approvals, missing or ambiguous transitions, changed or identical results, cancellation of observation, and timeouts. Colab iframe, hidden, and rich output remains outside capture. Overleaf reports a PDF without verified compiler status as unverified. **Stop watching** ends panel observation, while interruption remains in the site's own controls. [Panel instructions and verification](GUIDE.md#overleaf-and-google-colab)
 
 ## Email reply with context (v0.2.1)
 

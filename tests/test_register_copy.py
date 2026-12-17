@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import select
-import shutil
 import stat
 import struct
 import subprocess
@@ -25,6 +24,11 @@ class RegisterCopyTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
         self.support = self.root / 'Library/Application Support'
+        self.owner = self.support / 'ContextBridge Browser'
+        self.launcher = self.owner / 'native-host'
+        self.releases = self.owner / 'helper-releases'
+        self.manifests = [self.support / browser / 'NativeMessagingHosts' / f'{register.HOST_NAME}.json'
+                          for browser in ('Google/Chrome', 'Microsoft Edge')]
         self.source = self.root / 'source'
         for relative in register.HELPER_FILES:
             path = self.source / relative
@@ -53,15 +57,30 @@ class RegisterCopyTests(unittest.TestCase):
         releases = owner / 'helper-releases'; releases.rmdir(); releases.symlink_to(self.root, target_is_directory=True)
         with self.assertRaises(ValueError): register.install_helper_copy(self.source, self.support)
 
-    def register(self):
-        auth = self.root / 'synthetic-auth'; auth.write_text('fixture')
-        args = ['register.py', '--codex', '/fixture-codex', '--auth-file', str(auth), '--install-helper-copy']
-        with patch.object(register.Path, 'home', return_value=self.root), \
+    def run_cli(self, *args):
+        with patch.dict(os.environ, HOME=str(self.root), PATH=str(self.root / 'bin')), \
+             patch.object(register.Path, 'home', return_value=self.root), \
              patch.object(register.sys, 'platform', 'darwin'), \
-             patch.object(register.sys, 'argv', args), \
+             patch.object(register.sys, 'argv', ['register.py', *args]), \
              patch.object(register, 'native_executable', return_value=True), \
              contextlib.redirect_stdout(io.StringIO()):
             register.main()
+
+    def register(self):
+        auth = self.root / 'synthetic-auth'
+        auth.write_text('fixture')
+        self.run_cli('--codex', '/fixture-codex', '--auth-file', str(auth), '--install-helper-copy')
+
+    def installed_files(self):
+        return {path: path.read_bytes() for path in self.root.rglob('*') if path.is_file()}
+
+    def assert_uninstall_refused(self):
+        before = self.installed_files()
+        with contextlib.redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit) as failure:
+            self.run_cli('--uninstall')
+        self.assertNotEqual(failure.exception.code, 0)
+        self.assertNotIn('unrecognized arguments', errors.getvalue())
+        self.assertEqual(self.installed_files(), before)
 
     def test_registration_capabilities_and_updates_keep_old_snapshot(self):
         self.register()
@@ -79,43 +98,115 @@ class RegisterCopyTests(unittest.TestCase):
         size=struct.unpack('=I',process.stdout[:4])[0]
         self.assertEqual(json.loads(process.stdout[4:4+size]),{'type':'capabilities','attachment':'utf8-text-v1','overleafLarge':True,'overleafReference':True})
         self.register()
+        self.assertEqual(launcher.read_text(), old)
+        self.assertEqual(list(releases.iterdir()), first)
+        with patch.object(register, 'same_snapshot', return_value=False):
+            self.register()
         self.assertNotEqual(launcher.read_text(),old)
         self.assertEqual(len(list(releases.iterdir())),2)
         self.assertTrue((first[0] / 'host.py').is_file())
         self.assertIn(str(first[0] / 'host.py'),old)
 
     def test_default_registration_still_uses_checkout(self):
-        argv=['register.py','--codex','/fixture-codex']
-        with patch.object(register.Path,'home',return_value=self.root),patch.object(register.sys,'platform','darwin'), \
-             patch.object(register.sys,'argv',argv),patch.object(register,'native_executable',return_value=True), \
-             contextlib.redirect_stdout(io.StringIO()):
-            register.main()
-        owner=self.support/'ContextBridge Browser'
-        self.assertIn(str(ROOT/'native/host.py'),(owner/'native-host').read_text())
-        self.assertNotIn('--auth-file',(owner/'native-host').read_text())
-        self.assertFalse((owner/'helper-releases').exists())
+        self.run_cli('--codex', '/fixture-codex')
+        self.assertIn(str(ROOT / 'native/host.py'), self.launcher.read_text())
+        self.assertNotIn('--auth-file', self.launcher.read_text())
+        self.assertFalse(self.releases.exists())
 
-    def test_claude_registration_requires_explicit_absolute_executable(self):
-        auth=self.root/'synthetic-auth';auth.write_text('fixture')
-        base=['register.py','--codex','/fixture-codex','--auth-file',str(auth)]
-        with patch.object(register.Path,'home',return_value=self.root),patch.object(register.sys,'platform','darwin'), \
-             patch.object(register,'native_executable',return_value=True),contextlib.redirect_stdout(io.StringIO()):
-            with patch.object(register.sys,'argv',base+['--claude','relative']), contextlib.redirect_stderr(io.StringIO()):
-                with self.assertRaises(SystemExit):register.main()
-            with patch.object(register.sys,'argv',base+['--claude','/fixture-claude']):register.main()
-        launcher=(self.support/'ContextBridge Browser/native-host').read_text()
-        self.assertIn('--claude /fixture-claude',launcher)
+    def test_explicit_provider_requires_absolute_executable(self):
+        auth = self.root / 'synthetic-auth'
+        auth.write_text('fixture')
+        base = ['--codex', '/fixture-codex', '--auth-file', str(auth)]
+        for provider in ('claude', 'agy'):
+            with self.subTest(provider=provider):
+                flag = '--' + provider
+                executable = '/fixture-' + provider
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    self.run_cli(*base, flag, 'relative')
+                self.run_cli(*base, flag, executable)
+                self.assertIn(f'{flag} {executable}', self.launcher.read_text())
 
-    def test_agy_registration_requires_explicit_absolute_executable(self):
-        auth=self.root/'synthetic-auth';auth.write_text('fixture')
-        base=['register.py','--codex','/fixture-codex','--auth-file',str(auth)]
-        with patch.object(register.Path,'home',return_value=self.root),patch.object(register.sys,'platform','darwin'), \
-             patch.object(register,'native_executable',return_value=True),contextlib.redirect_stdout(io.StringIO()):
-            with patch.object(register.sys,'argv',base+['--agy','relative']), contextlib.redirect_stderr(io.StringIO()):
-                with self.assertRaises(SystemExit):register.main()
-            with patch.object(register.sys,'argv',base+['--agy','/fixture-agy']):register.main()
-        launcher=(self.support/'ContextBridge Browser/native-host').read_text()
-        self.assertIn('--agy /fixture-agy',launcher)
+    def test_default_discovery_with_only_claude(self):
+        claude = self.root / 'bin/claude'
+        claude.parent.mkdir()
+        claude.touch(mode=0o700)
+        with patch.object(register, 'discover_provider', side_effect={'claude': str(claude)}.get) as discover:
+            self.run_cli()
+        discover.assert_any_call('claude')
+        launcher = self.launcher.read_text()
+        self.assertIn(str(claude.parent), launcher)
+        self.assertNotIn('--codex', launcher)
+        for path in self.manifests:
+            self.assertEqual(json.loads(path.read_text())['path'], str(self.launcher))
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'Finder scripts require macOS')
+    def test_finder_upgrade_keeps_search_path_and_recovers_moved_cli(self):
+        tools = self.root / "old tools"
+        tools.mkdir()
+        old = tools / 'codex'
+        old.symlink_to('/usr/bin/true')
+        env = dict(HOME=str(self.root), PATH=f'{tools}:/usr/bin:/bin')
+        subprocess.run([sys.executable, '-B', ROOT / 'native/register.py', '--codex', old],
+                       env=env, check=True, capture_output=True)
+        old.rename(tools / 'claude')
+        env['PATH'] = f'{Path(sys.executable).parent}:/usr/bin:/bin'
+        def run(script, answer=''):
+            return subprocess.run([ROOT / script], cwd=self.root, env=env, input=answer,
+                                  text=True, check=True, capture_output=True, timeout=15).stdout
+        self.assertIn('Claude Code — found', run('Install.command'))
+        self.assertNotIn('--codex', self.launcher.read_text())
+        run('Uninstall.command', 'no\n')
+        self.assertTrue(self.launcher.exists())
+        run('Uninstall.command', 'yes\n')
+        self.assertFalse(self.launcher.exists())
+        self.assertTrue((tools / 'claude').exists())
+
+    def test_no_agents_leaves_installation_untouched(self):
+        with patch.object(register, 'discover_provider', return_value=None), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                self.run_cli()
+            self.assertFalse(self.support.exists())
+            self.register()
+            self.run_cli()
+            launcher = self.launcher.read_text()
+            self.assertIn('--codex /fixture-codex', launcher)
+            self.assertIn(str(self.root / 'synthetic-auth'), launcher)
+            before = self.installed_files()
+            with self.assertRaises(SystemExit):
+                self.run_cli('--reset-options')
+            self.assertEqual(self.installed_files(), before)
+
+    def test_uninstall_removes_only_registered_helper_and_owned_snapshots(self):
+        self.register()
+        snapshots = [next(self.releases.iterdir()), register.install_helper_copy(self.source, self.support).parent]
+        unrelated = [self.owner / 'notes.txt', self.releases / 'notes.txt',
+                     self.manifests[0].with_name('unrelated.json')]
+        for path in unrelated:
+            path.write_text('keep')
+        self.run_cli('--uninstall')
+        for path in [*self.manifests, self.launcher, *snapshots]:
+            self.assertFalse(path.exists(), path)
+        for path in unrelated:
+            self.assertEqual(path.read_text(), 'keep')
+
+    def test_uninstall_checks_all_manifests_before_removing_files(self):
+        self.register()
+        path = self.manifests[-1]
+        manifest = json.loads(path.read_text())
+        manifest['path'] = str(self.root / 'other-host')
+        path.write_text(json.dumps(manifest))
+        self.assert_uninstall_refused()
+
+    def test_uninstall_refuses_linked_paths_before_removing_files(self):
+        self.register()
+        for path in (self.manifests[-1], self.launcher, self.releases):
+            with self.subTest(path=path):
+                original = path.rename(self.root / 'link-target')
+                path.symlink_to(original, target_is_directory=original.is_dir())
+                self.assert_uninstall_refused()
+                self.assertTrue(path.is_symlink())
+                path.unlink()
+                original.rename(path)
 
     def test_launcher_failure_keeps_previous_release_and_launcher(self):
         self.register()
@@ -125,7 +216,8 @@ class RegisterCopyTests(unittest.TestCase):
         def fail_launcher(path, content, mode):
             if path == launcher: raise OSError('synthetic launcher failure')
             return real_write(path,content,mode)
-        with patch.object(register,'write_file',side_effect=fail_launcher):
+        with patch.object(register, 'same_snapshot', return_value=False), \
+             patch.object(register, 'write_file', side_effect=fail_launcher):
             with self.assertRaises(OSError): self.register()
         self.assertEqual(launcher.read_text(),before)
         self.assertEqual(len(list(releases.iterdir())),2)
@@ -135,7 +227,8 @@ class RegisterCopyTests(unittest.TestCase):
         self.register()
         owner=self.support/'ContextBridge Browser';launcher=owner/'native-host'
         before=launcher.read_text();releases=owner/'helper-releases'
-        with patch.object(register.shutil,'copyfileobj',side_effect=OSError('synthetic copy failure')):
+        with patch.object(register, 'same_snapshot', return_value=False), \
+             patch.object(register.shutil, 'copyfileobj', side_effect=OSError('synthetic copy failure')):
             with contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit):self.register()
         self.assertEqual(launcher.read_text(),before)
@@ -149,11 +242,7 @@ class RegisterCopyTests(unittest.TestCase):
         copilot=self.root/'copilot'
         copilot.write_text('#!/bin/sh\ntouch '+str(marker)+'\n')
         copilot.chmod(0o700)
-        argv=['register.py','--install-helper-copy','--copilot',str(copilot)]
-        with patch.object(register.Path,'home',return_value=self.root),patch.object(register.sys,'argv',argv), \
-             patch.object(register.shutil,'which',return_value=None), \
-             patch.object(register,'native_executable',return_value=True),contextlib.redirect_stdout(io.StringIO()):
-            register.main()
+        self.run_cli('--install-helper-copy', '--copilot', str(copilot))
         launcher=self.support/'ContextBridge Browser/native-host'
         self.assertNotIn('--auth-file', launcher.read_text())
         p=subprocess.Popen([str(launcher),'chrome-extension://fcjinofeobipejiohnocpdimiebjdhji/'],

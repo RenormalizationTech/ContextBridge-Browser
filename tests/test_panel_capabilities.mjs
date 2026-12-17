@@ -241,7 +241,7 @@ function harness(modes, { enforceSiteAccess = false } = {}) {
 }
 
 test('Manifest declares optional HTTP(S) access and defaults to the toolbar grant', async () => {
-  assert.equal(manifest.version, '0.3.0');
+  assert.equal(manifest.version, '0.3.1');
   assert.deepEqual(manifest.optional_host_permissions, ['http://*/*', 'https://*/*']);
   assert.equal(manifest.host_permissions, undefined);
   assert.ok(manifest.permissions.includes('activeTab'));

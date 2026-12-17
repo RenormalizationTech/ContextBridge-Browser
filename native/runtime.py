@@ -20,7 +20,7 @@ DARWIN_USER_TEMP_DIR = 65537
 
 
 def native_executable(path):
-    if not path or not os.access(path, os.X_OK):
+    if not path or not Path(path).is_file() or not os.access(path, os.X_OK):
         return False
     # Thin and universal Mach-O headers, as used by the standalone macOS CLIs.
     with open(path, "rb") as file:
@@ -36,7 +36,7 @@ def discover_provider(name):
             continue
         executable = directory / name
         try:
-            if executable.is_file() and native_executable(executable):
+            if native_executable(executable):
                 return str(executable)
         except OSError:
             continue
