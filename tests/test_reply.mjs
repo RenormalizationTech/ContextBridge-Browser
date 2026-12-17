@@ -17,7 +17,12 @@ test('Only absolute web links, never raw HTML or external images', () => {
   }
   const markup = replyMarkup('[open](https://example.org/)\n![a][ref]\n\n[ref]: https://example.org/pixel\n\n<img src=x onerror=alert(1)>');
   assert.match(markup, /href="https:\/\/example.org\/" target="_blank" rel="noopener noreferrer"/);
-  assert.doesNotMatch(markup, /<img|<script|pixel/);
+  assert.doesNotMatch(markup, /<img|<script/);
+  assert.match(markup, /href="https:\/\/example.org\/pixel"[^>]*>a<\/a>/);
+  assert.doesNotMatch(replyMarkup('![x](file:///tmp/test.png)'), /<a\b|<img/);
+  const linked = replyMarkup('[![x](https://example.org/pixel)](https://example.org/page)');
+  assert.equal(linked.match(/<a /g).length, 1);
+  assert.doesNotMatch(linked, /pixel/);
   assert.match(markup, /&lt;img/);
 });
 

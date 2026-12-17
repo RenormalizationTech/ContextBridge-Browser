@@ -2,7 +2,7 @@
 
 ContextBridge Browser lets you ask your installed Codex, Claude Code, Antigravity or GitHub Copilot CLI about the current tab in Chrome or Microsoft Edge on macOS. The side panel streams the answer and keeps follow-up questions in the same chat. Each CLI uses its usual sign-in.
 
-**Ask** answers questions about page text, a selection, or an explicitly captured field. The provider dropdown selects the CLI. **Suggest edit** prepares a reviewed replacement for a captured field. **Fill form** matches supplied facts to supported form questions for review. The Overleaf and Google Colab adapters also support explicitly reviewed recompile and run actions. [Roadmap](plan.md#roadmap)
+**Ask** answers questions about page text, a selection, or an explicitly captured field. Completed replies support [diagrams and downloads](#diagrams-and-downloads). **Suggest edit** prepares a reviewed replacement for a captured field. **Fill form** matches supplied facts to supported form questions for review. The Overleaf and Google Colab adapters also support explicitly reviewed recompile and run actions. [Roadmap](plan.md#roadmap)
 
 ## Set up the demo
 
@@ -47,7 +47,19 @@ Use the sliders in the header to choose **System**, **Light** or **Dark** and to
 
 Answers stream as plain text. When an answer finishes, the panel formats Markdown headings, lists, quotes, tables, links, code blocks and LaTeX equations. Use `$...$` or `\(...\)` for inline math and `$$...$$` or `\[...\]` for display math. Scroll wide code blocks, tables and equations horizontally. **Copy code** copies the code alone. **Copy reply** copies the original text including Markdown and LaTeX.
 
-Cancelled answers, errors, edit previews and replies over 64,000 characters stay plain text. The panel shows image references as text and opens HTTP(S) links only when clicked. Rendering runs locally using bundled libraries and fonts.
+Cancelled answers, errors, edit previews and replies over 64,000 characters stay plain text. Rendering uses bundled libraries and fonts. Markdown images with HTTP(S) addresses become links. The panel never fetches those images automatically or opens local file paths from a reply.
+
+### Diagrams and downloads
+
+For an inline diagram, try this prompt.
+
+> Draw a three-step flowchart in a fenced code block labeled `svg`. Use a viewBox, rectangles, lines and text. Set fill and stroke directly on the shapes. Avoid stylesheets, markers and external references.
+
+- Click the diagram or **Expand** to enlarge it. Press **Esc** or **Close** to return.
+- **Source** shows the original SVG. **Download** saves the rebuilt static drawing as `diagram.svg`.
+- **SVG · Preview unavailable** means the drawing could not be rendered. Ask for simpler shapes or download the source as `snippet.txt`. The preview supports basic shapes and text, with limits of 24,000 characters and 300 elements. Scripts, styles and external resources are excluded.
+
+For other code blocks, **Download** saves the code shown in the reply. The language label determines the filename, such as `snippet.py`, `snippet.jl`, `snippet.tex`, `snippet.csv` or `snippet.json`. HTML, shell scripts and unknown formats use `snippet.txt`. The renderer does not execute code. Review snippets before running them.
 
 ### Site access
 
@@ -154,7 +166,7 @@ The unpacked extension includes the generated assets in `extension/vendor/` and 
 Run `node tests/verify_browser.mjs` on macOS to exercise Chrome and Edge with disposable profiles, a local page and a synthetic Native Messaging host. Each suite reports results in the terminal. A failed suite gives the runner a nonzero exit code. The default run uses no provider login or mailbox.
 
 - **Site access** — The disposable extension has a preapproved localhost host pattern. The fixture switches between this site, a tab with a toolbar grant and an unauthorized tab. Browser consent dialogs require a separate manual check.
-- **Providers** — Codex, Claude Code, Antigravity and Copilot each receive a random selection and a synthetic text file. The picker supplies a test file. The real panel reads it and negotiates the connection. The fixture checks model and effort settings, follow-up context, streaming, cancellation, recovery, provider switches, isolated edits and rejected handshakes.
+- **Providers** — Codex, Claude Code, Antigravity and Copilot each receive a random selection and a synthetic text file. The picker supplies a test file. The real panel reads it and negotiates the connection. The fixture checks model and effort settings, follow-up context, streaming, cancellation, recovery, provider switches, isolated edits and rejected handshakes. Once per browser, the Codex fixture also checks diagram previews, blocked SVG features, copying and download contents without saving files.
 - **Mail** — Synthetic threads check reply targeting, message removal, hidden content, stale replies and the exact payload sent to the helper. Gmail and Outlook fixtures share checks for selected text, signature and quote exclusion, review, rejection after manual edits and one-time application. Gmail covers blank and cleared drafts, multiline changes and browser undo. Outlook simulates both ignored and handled paste events. Live mailbox verification is recorded in the [roadmap](plan.md#rich-editor-rollout). Provider-side history needs separate checks.
 
 For signed-in verification, explicitly run `node tests/verify_browser.mjs --live`. This uses the production helper and sends up to **24 synthetic requests** using the installed CLIs and their normal sign-ins. Each combination asks for the two random values, asks for them in reverse order alongside a fresh value from the updated page without reattaching the file, then cancels a long response after streaming starts. It selects an alternative model and effort where available. Inspect the reported settings and failures before recording a live pass. A completed reply that arrives before cancellation does not pass the cancellation check.

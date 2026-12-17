@@ -86,6 +86,12 @@ while header := sys.stdin.buffer.read(4):
 print("hello")
 ~~~
 
+~~~svg
+<svg viewBox="0 0 200 100"><title>Circle</title><!-- shape -->
+<text x="88" y="50" font-family="'Helvetica Neue', 'Arial', sans-serif">Circle</text>
+<circle cx="50" cy="50" r="25" fill="#106a4e"/></svg>
+~~~
+
 [Source](https://example.org/) <https://example.org>"""
             elif turn == 1:
                 passage = payload["page"]["text"]

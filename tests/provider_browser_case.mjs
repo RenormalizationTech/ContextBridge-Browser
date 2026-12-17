@@ -168,6 +168,8 @@ async function verifyRenderedReply({ui, click, reply}) {
     return fits;
   })`), true, 'wide content scrolls inside its own container');
 
+  await verifyDiagram(ui, click, reply);
+
   // Keep test text off the user's clipboard.
   await ui('Object.defineProperty(navigator, "clipboard", {configurable:true, value:{writeText: async s => {window.copied = s}}}); true');
   await click(reply + ' .copy-code');
@@ -175,4 +177,42 @@ async function verifyRenderedReply({ui, click, reply}) {
   await click(reply + ' .copy-reply');
   assert.match(await ui('window.copied'), /## \*\*Result\*\*/);
   await ui('delete navigator.clipboard');
+}
+
+async function verifyDiagram(ui, click, reply) {
+  const figure = reply + ' .diagram';
+  const invalid = ['<script/>', '<image href="https://example.org"/>', '<foreignObject/>',
+    '<rect fill="rgb(999,0,0)"/>', '<rect width="-1"/>', '<g opacity="2"/>', '<use href="#x"/>', '<rect onclick="alert(1)"/>', '<rect fill="url(#x)"/>',
+    '<g style="color:red"/>', '<g>'.repeat(14) + '</g>'.repeat(14), '<rect/>'.repeat(301)];
+  assert.equal(await ui(`(async () => {
+    const {diagramSource} = await import(chrome.runtime.getURL('diagram.js'));
+    const wrap = body => '<svg viewBox="0 0 20 20">' + body + '</svg>';
+    return ${JSON.stringify(invalid)}.every(body => !diagramSource(wrap(body))) &&
+      !diagramSource('<!DOCTYPE svg>' + wrap('')) && !diagramSource('<svg width="99999" height="4"/>');
+  })()`), true, 'reject active and oversized diagrams');
+  assert.equal(await ui(`document.querySelector('${figure} img').alt`), 'Circle');
+  await ui(`document.querySelector('${figure} img').decode()`);
+  await click(figure + ' .diagram-preview');
+  assert.ok(await ui('!!document.querySelector("dialog.diagram-viewer[open]")'));
+  await click('dialog.diagram-viewer button');
+  await click(figure + ' .reply-actions button');
+  assert.equal(await ui(`document.querySelector('${figure} pre').hidden`), false);
+
+  // Inspect the exact bytes without saving files in the user's Downloads folder.
+  const files = await ui(`(async () => {
+    const original = HTMLAnchorElement.prototype.click;
+    const files = [];
+    HTMLAnchorElement.prototype.click = function () {
+      files.push(fetch(this.href).then(async r => [this.download, await r.text()]));
+    };
+    try {
+      for (const button of document.querySelectorAll('${reply} button[title^="Download "]')) button.click();
+      return await Promise.all(files);
+    } finally { HTMLAnchorElement.prototype.click = original; }
+  })()`);
+  assert.deepEqual(files[0], ['snippet.py', 'print("hello")\n']);
+  assert.equal(files[1][0], 'diagram.svg');
+  assert.match(files[1][1], /font-family="Arial"/);
+  assert.doesNotMatch(files[1][1], /<!--/);
+  assert.match(files[1][1], /<svg xmlns="http:\/\/www.w3.org\/2000\/svg"[\s\S]*<circle/);
 }

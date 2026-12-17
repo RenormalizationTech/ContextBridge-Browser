@@ -1,6 +1,6 @@
 # ContextBridge Browser roadmap
 
-**Current position.** The local prototype includes multi-provider Ask, reviewed field suggestions, reviewed Gmail and Outlook edits, and reviewed batch form filling. Supervised Edge checks cover Overleaf diagnostics and recompile, Colab text output and cell execution, and a local workshop form. The user confirmed completion of Outlook and live editor verification. Remaining work includes a supervised application portal, tab switching improvements and public distribution.
+**Current position.** The local prototype supports multi-provider Ask, [formatted replies and diagrams](README.md#reading-replies), reviewed field and email edits, and batch form filling. Supervised Edge checks cover Overleaf diagnostics and recompile, Colab text output and cell execution, and a local workshop form. The user confirmed completion of Outlook and live editor verification. Remaining work includes a supervised application portal, tab switching improvements and public distribution.
 
 The product goal is to help users decide exactly what to share with an interactive website. **Capture field** and **Suggest edit** work across ordinary inputs, Overleaf TeX, Colab code, and supported rich editors. Rich editors offer **Copy suggestion** and, for supported writes, **Apply once**. The VS Code extension is the reference for CLI launch, sign-in, and chat behavior.
 
@@ -13,7 +13,7 @@ The product goal is to help users decide exactly what to share with an interacti
 5. **Online forms and job applications.** Reviewed batch filling is implemented for supported native HTML controls and exercised on a local workshop fixture. It previews questions and supplied facts, shows the source of each proposed value, and allows edits and omissions before Apply. Missing facts and validation failures are surfaced. Verify one real portal under supervision, including portal-specific fields, reviewed uploads, and recognized intermediate steps. The applicant completes attestations and submits the final application directly on the site.
 6. **Tab switching and chat continuity.** v0.2.0 covers optional website access, automatic page preview on authorized tabs, permission management and Chrome and Edge regression checks. Tab switches still start a fresh chat. v0.3.0 targets per-tab conversations and session restoration. v0.4.0 targets background generation and resource management.
 7. **Public distribution.** Package the helper and verify install, updates and each supported workflow in Chrome and Edge before public distribution.
-8. **Rich message rendering.** Completed chat replies now support local Markdown, highlighted code, tables, LaTeX and copying. A later phase can add explicitly authorized screenshot previews that fit the sidebar, expand on demand and preserve scroll position while loading. Keep a readable text fallback. Avoid automatic remote image requests and arbitrary local file reads.
+8. **Rich replies (complete).** The panel renders Markdown, code, tables, LaTeX and static SVG diagrams locally. Users can copy replies and download diagrams or code. External images remain links. Running simulations and retrieving local files from reply paths are outside scope.
 
 ## Current milestone and verification
 
