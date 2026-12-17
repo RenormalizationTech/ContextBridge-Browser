@@ -1,6 +1,6 @@
 # ContextBridge Browser roadmap
 
-**Current position.** [v0.3.1](#v031--macos-setup) adds a shared installer and uninstaller. The user verified per-tab conversations and the Overleaf workflow with full-file context. The [guide](GUIDE.md) and [Pages preview](docs/index.html) are ready for review before publication. Supervised application portal testing remains open.
+**Current position.** [v0.3.1](#v031--macos-setup) adds a shared installer and uninstaller. Per-tab conversations and Overleaf full-file context passed user verification. The [website and interactive demo](https://renormalizationtech.github.io/ContextBridge-Browser/) and [user guide](GUIDE.md) are public. Supervised application portal testing remains open.
 
 The product goal is to help users decide exactly what to share with an interactive website. **Capture field** and **Suggest edit** work across ordinary inputs, Overleaf TeX, Colab code, and supported rich editors. Rich editors offer **Copy suggestion** and, for supported writes, **Apply once**. The VS Code extension is the reference for CLI launch, sign-in, and chat behavior.
 
@@ -12,7 +12,7 @@ The product goal is to help users decide exactly what to share with an interacti
 4. **Google Colab.** Ask captures the active code cell, its selection, or its visible plain-text output. Suggest edit supports reviewed replacements and a separately approved run of the captured cell. The panel reports output when execution and output freshness can be verified.
 5. **Online forms and job applications.** Reviewed batch filling is implemented for supported native HTML controls and exercised on a local workshop fixture. It previews questions and supplied facts, shows the source of each proposed value, and allows edits and omissions before Apply. Missing facts and validation failures are surfaced. Verify one real portal under supervision, including portal-specific fields, reviewed uploads, and recognized intermediate steps. The applicant completes attestations and submits the final application directly on the site.
 6. **Tab switching and chat continuity.** v0.2.0 covers optional website access, automatic page preview on authorized tabs, permission management and Chrome and Edge regression checks. v0.3.0 adds [bounded, in-memory conversations](GUIDE.md#conversations-by-tab) with Chrome and Edge fixture coverage for same-site isolation, follow-ups, reset and navigation. Persistent restoration and background generation are deferred.
-7. **Public distribution.** Package the helper and verify install, updates and each supported workflow in Chrome and Edge before public distribution.
+7. **Public distribution.** The [macOS developer preview](https://github.com/RenormalizationTech/ContextBridge-Browser/releases/latest) is public. Track setup and compatibility feedback in [GitHub Issues](https://github.com/RenormalizationTech/ContextBridge-Browser/issues). Browser store distribution remains future work.
 8. **Rich replies (complete).** The panel renders Markdown, code, tables, LaTeX and static SVG diagrams locally. Users can copy replies and download diagrams or code. External images remain links. Running simulations and retrieving local files from reply paths are outside scope.
 
 ## v0.3.1 — macOS setup

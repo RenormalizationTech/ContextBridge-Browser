@@ -2,7 +2,7 @@
 
 Ask questions about a webpage or review a suggested edit without leaving your tab. ContextBridge connects a Chrome or Edge side panel to **Codex, Claude Code, Antigravity or GitHub Copilot** through the CLI you already use.
 
-**macOS developer preview · [Latest release](https://github.com/RenormalizationTech/ContextBridge-Browser/releases/latest)** · [User guide](GUIDE.md) · [Troubleshooting](GUIDE.md#troubleshooting) · [Verification](TESTING.md)
+**macOS developer preview · [Website and demo](https://renormalizationtech.github.io/ContextBridge-Browser/) · [Latest release](https://github.com/RenormalizationTech/ContextBridge-Browser/releases/latest)** · [User guide](GUIDE.md) · [Troubleshooting](GUIDE.md#troubleshooting) · [Verification](TESTING.md)
 
 ## Try it
 
@@ -13,14 +13,14 @@ Ask questions about a webpage or review a suggested edit without leaving your ta
    python3 -B native/register.py --install-helper-copy
    ```
 
-   **macOS warning** — Finder may say “Apple could not verify” when you open the optional, unsigned `Install.command`. You can dismiss the alert. The command above is sufficient. Only run code from a source you trust.
+   **macOS warning** — Finder may say “Apple could not verify” when you open the optional, unsigned `Install.command`. You can skip that script. Use the Terminal command above after checking that you trust the source.
 
 3. Open `chrome://extensions` or `edge://extensions`. Enable **Developer mode**, choose **Load unpacked** and select the extracted `extension/` folder.
-4. On an ordinary webpage, click the extension icon, choose your agent in the panel header, highlight a paragraph and check the **Selection** preview. Ask “What evidence supports this claim?” and press **Send**.
+4. Open the [practice page](https://renormalizationtech.github.io/ContextBridge-Browser/#setup). Click the extension icon to grant temporary access to that tab. Choose an agent, highlight the sample passage and check the **Selection** preview. Ask “Does this support a causal claim?” and press **Send**.
 
 ## What you can do
 
-| Workflow | What stays in your hands |
+| Workflow | What you control |
 | --- | --- |
 | [Ask and follow up](GUIDE.md#conversations-by-tab) | Choose a selection or page text. Resume up to five chats while the panel stays open. |
 | [Gmail and Outlook](GUIDE.md#reply-with-context-in-gmail-and-outlook) | Pick visible messages, review a draft and send the email yourself. |
@@ -39,5 +39,9 @@ Ask questions about a webpage or review a suggested edit without leaving your ta
 The preview stays local until you send a request. **Page text** can include material below the fold. To send a passage, check that the preview says **Selection**. Applying an edit may trigger immediate site autosave.
 
 The CLI can send data to its provider and retains its OS permissions. Antigravity can read local files. Closing the panel clears its in-memory chats, but provider and CLI history may remain. Read [what the panel shares](GUIDE.md#what-the-panel-shares) and [provider controls](GUIDE.md#how-ask-runs).
+
+## Feedback and contact
+
+[Open a GitHub issue](https://github.com/RenormalizationTech/ContextBridge-Browser/issues) for bugs, questions or feature requests. For bugs, include your browser, macOS version, agent and steps to reproduce using fictional data. Keep private messages, documents, credentials and security details out of public issues.
 
 [Release notes and roadmap](plan.md) · [Apache 2.0](LICENSE) · [Third-party licenses](extension/vendor/LICENSES.txt)

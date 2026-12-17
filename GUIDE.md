@@ -5,13 +5,13 @@
 ## Installation
 
 1. On macOS, install Python 3.9+ and sign in to a supported standalone CLI. Extract the [v0.3.1 source ZIP](https://github.com/RenormalizationTech/ContextBridge-Browser/archive/refs/tags/v0.3.1.zip) somewhere permanent.
-2. Open Terminal in the extracted folder containing `native/`. Run this once to register a shared helper for Chrome and Edge.
+2. In Terminal, type `cd` followed by a space, drag the extracted folder containing `native/` into the window and press Return. Run this once to register a shared helper for Chrome and Edge.
 
    ```sh
    python3 -B native/register.py --install-helper-copy
    ```
 
-   **macOS warning** — Finder may say “Apple could not verify” when you open the optional, unsigned `Install.command`. You can dismiss the alert. The command above is sufficient. Only run code from a source you trust.
+   **macOS warning** — Finder may say “Apple could not verify” when you open the optional, unsigned `Install.command`. You can skip that script. Use the Terminal command above after checking that you trust the source.
 
 3. Open `chrome://extensions` or `edge://extensions`. Enable **Developer mode**, choose **Load unpacked** and select `extension/`. Keep that folder in place.
 
@@ -33,6 +33,8 @@ To specify a standalone executable, append `--codex`, `--claude`, `--agy` or `--
 The optional `Uninstall.command` asks for confirmation and may trigger the same macOS warning. Both methods remove matching registrations, the launcher and recognized snapshots. They preserve CLI installations, sign-ins and project files. Removal stops for unrecognized registrations or launchers and leaves unknown snapshot layouts in place.
 
 ### Troubleshooting
+
+If the steps below don’t help, [check existing issues](https://github.com/RenormalizationTech/ContextBridge-Browser/issues) or report the problem using a fictional example.
 
 | Symptom | What to try |
 | --- | --- |
