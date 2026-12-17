@@ -307,9 +307,196 @@ export function fieldOperation(action, token, expectedURL, replacement, excluded
     }
     const fullLines = richEdit && (!selected || (atLineEdge(startContainer, startOffset, true) && atLineEdge(endContainer, endOffset, false)));
 
+    const mailSite = gmailBody ? "gmail" : outlookBody ? "outlook" : undefined;
+    let replySnapshot;
+    const replyError = { error: "Open one inline reply to an expanded message. Check the thread and capture the draft again." };
+
+    function mailVisible(node) {
+      if (node.closest(privateArea) || !node.getClientRects().length) return false;
+      let opacity = 1;
+      for (let parent = node; parent; parent = parent.parentElement) {
+        if (!visible(parent)) return false;
+        const style = getComputedStyle(parent);
+        opacity *= Number(style.opacity);
+        if (opacity < 0.1 || style.clipPath !== "none" || style.clip !== "auto" ||
+            (style.overflow === "hidden" && (!parent.clientHeight || !parent.clientWidth))) return false;
+      }
+      return true;
+    }
+
+    function rgb(value) {
+      if (!/^rgba?\(/.test(value)) return null;
+      const [r, g, b, alpha = 1] = value.match(/[\d.]+/g).map(Number);
+      return {channels: [r, g, b], alpha};
+    }
+
+    function luminance(channels) {
+      const [r, g, b] = channels.map(value => {
+        const c = value / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+
+    function readableMailText(element) {
+      const style = getComputedStyle(element);
+      const ink = rgb(style.webkitTextFillColor || style.color);
+      if (!ink || parseFloat(style.fontSize) < 6) return false;
+      let opacity = ink.alpha;
+      let background = [255, 255, 255];
+      for (let node = element; node; node = node.parentElement) {
+        const layer = getComputedStyle(node);
+        opacity *= Number(layer.opacity);
+        const color = rgb(layer.backgroundColor);
+        if (!color) return false;
+        if (color.alpha === 1) {
+          background = color.channels;
+          break;
+        }
+      }
+      const rendered = ink.channels.map((value, i) => value * opacity + background[i] * (1 - opacity));
+      const light = luminance(rendered);
+      const base = luminance(background);
+      return (Math.max(light, base) + 0.05) / (Math.min(light, base) + 0.05) >= 1.5;
+    }
+
+    function mailSnapshot(mode) {
+      const gmailList = gmailBody && editor.closest('[role="listitem"]')?.parentElement;
+      const cardSelector = gmailBody ? (gmailList ? '[role="listitem"]' : ".adn") : "[data-itempart-id]";
+      const senderSelector = gmailBody ? ".gD" : "[data-lpc-hover-target-id]";
+      const bodySelector = gmailBody ? ".a3s" : '[role="document"][aria-label="Message body" i]';
+      const main = editor.closest('[role="main"]');
+      const target = editor.closest(cardSelector);
+      const outlookPane = outlookBody && editor.closest('[data-app-section="ConversationContainer"]');
+      let reply = gmailList
+        ? editor.closest('[role="region"][aria-label^="Re:" i]')
+        : editor.closest('[aria-label="Reply" i],[aria-label="Reply all" i]');
+      if (outlookBody) {
+        if (!target || !outlookPane?.contains(target) || !main?.contains(outlookPane)) return;
+        reply = editor;
+        while (reply.parentElement !== target) reply = reply.parentElement;
+        const subjects = reply.querySelectorAll('input[aria-label="Subject" i]');
+        if (subjects.length !== 1 || !/^re:/i.test(subjects[0].value.trim())) return;
+      }
+      if (gmailList && (!gmailList.matches('[role="list"]') || !reply?.querySelector('[aria-label="Type of response"]'))) return;
+      if (!main || !target || !reply || !target.contains(reply) || !main.contains(target) ||
+          editor.closest('[role="dialog"],[aria-label*="forward" i],[title*="forward" i],[data-forward]') ||
+          editor.closest(bodySelector) || target.parentElement.closest(cardSelector)) return;
+      const composers = main.querySelectorAll('[contenteditable="true"][role="textbox"],[contenteditable="plaintext-only"][role="textbox"]');
+      if (composers.length !== 1 || composers[0] !== editor) return;
+      const matches = (gmailList || outlookPane || main).querySelectorAll(cardSelector);
+      if (matches.length > 100) return;
+      const cards = [...matches];
+      if (cards.some(card => card.parentElement !== target.parentElement)) return;
+      const messages = [];
+      const nodes = [main, reply, ...cards];
+      const ids = [];
+      let targetIndex = -1;
+      let remaining = 4 * limit;
+      let budget = 6000;
+
+      // Walk rendered text nodes only. A divider can introduce unmarked sibling history.
+      function rendered(root, sender) {
+        let output = "";
+        function walk(node, depth) {
+          if (--budget < 0 || depth > 48) throw new Error();
+          if (node.nodeType === Node.TEXT_NODE) {
+            if (!readableMailText(node.parentElement)) return;
+            if (node.length > limit) throw new Error();
+            const fragment = document.createRange();
+            fragment.selectNodeContents(node);
+            if (![...fragment.getClientRects()].some(rect => rect.width > 0 && rect.height >= 5)) return;
+            output += node.data;
+            if (output.length > limit) throw new Error();
+            return;
+          }
+          if (!(node instanceof HTMLElement)) return;
+          if (node.matches(protectedContent + ",hr,.gmail_signature_prefix,.gmail_quote_header,.yahoo_quoted," +
+              ".moz-cite-prefix,.signature,[id$='divRplyFwdMsg' i],[id$='Signature' i]")) return true;
+          if (!mailVisible(node)) return;
+          if (!(sender && node === root) && node.matches('header,footer,button,input,textarea,select,script,style,template,details,[role="button"],' +
+              '[role="toolbar"],[contenteditable],[download],[data-attachment],[data-header],[class*="attachment" i],' +
+              '[aria-label*="attachment" i],[data-testid*="attachment" i],.aQH,.gE,.ajR')) return;
+          const block = node.localName === "br" || getComputedStyle(node).display === "block";
+          if (block && output && !output.endsWith("\n")) output += "\n";
+          for (const child of node.childNodes) {
+            if (walk(child, depth + 1)) return true;
+          }
+          if (block && output && !output.endsWith("\n")) output += "\n";
+        }
+        walk(root, 0);
+        const value = output.trim();
+        if (!value || value.length > limit || !value.isWellFormed() ||
+            quoteText.test(value.replace(/^[ \t]*subject:[ \t]+/gim, "")) ||
+            /(?:^|\n)\s*(?:[- ]*forwarded message|begin forwarded message|bcc:|original message)/i.test(value) ||
+            (sender && (value.length > 200 || /[\r\n]/.test(value)))) throw new Error();
+        if (sender && value.includes("@")) return "Sender";
+        return value;
+      }
+
+      for (const card of cards) {
+        ids.push(gmailBody ? (card.getAttribute("data-message-id") || card.querySelector("[data-message-id]")?.getAttribute("data-message-id")) :
+          card.getAttribute("data-itempart-id"));
+        const bodies = card.querySelectorAll(bodySelector);
+        if (bodies.length > 1) return;
+        const body = bodies[0];
+        if (!body || card.matches('[aria-expanded="false"]') || !mailVisible(body)) continue;
+        if (card !== target && mode === "replyTarget") continue;
+        // Outlook also uses contact buttons in the To and Cc headings.
+        const heading = gmailBody ? card : card.querySelector('[role="heading"][aria-level="3"]');
+        if (!heading || body.contains(heading)) return;
+        const senders = heading.querySelectorAll(senderSelector);
+        const sender = senders[0];
+        if (senders.length !== 1 || !mailVisible(sender) || body.contains(sender) || sender.contains(body) ||
+            body.closest('header,footer,[data-header],[data-attachment],[contenteditable="true"]') ||
+            sender.closest(protectedContent) || body.closest(protectedContent) ||
+            !(sender.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
+        if (card === target) {
+          if (body.contains(reply) || reply.contains(body) ||
+              !(body.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
+          targetIndex = messages.length;
+        }
+        if (messages.length >= 20) return;
+        nodes.push(sender, body);
+        const text = rendered(body, false);
+        remaining -= text.length;
+        if (remaining < 0) return;
+        messages.push({sender: rendered(sender, true), text});
+      }
+      if (targetIndex < 0) return;
+      return {mode, nodes, ids, messages, targetIndex};
+    }
+
+    function sameReply() {
+      if (!replySnapshot) return true;
+      const current = mailSnapshot(replySnapshot.mode);
+      return current && current.targetIndex === replySnapshot.targetIndex &&
+        current.nodes.length === replySnapshot.nodes.length &&
+        current.nodes.every((node, index) => node === replySnapshot.nodes[index]) &&
+        JSON.stringify(current.ids) === JSON.stringify(replySnapshot.ids) &&
+        JSON.stringify(current.messages) === JSON.stringify(replySnapshot.messages);
+    }
+
+    function replyContext(mode) {
+      if (!mailSite) return replyError;
+      if (mode === "clearReply") {
+        replySnapshot = undefined;
+        return {ok: true};
+      }
+      try {
+        const snapshot = mailSnapshot(mode);
+        if (!snapshot) return replyError;
+        replySnapshot = snapshot;
+        return {messages: snapshot.messages.map(message => ({...message})), targetIndex: snapshot.targetIndex};
+      } catch {
+        return replyError;
+      }
+    }
+
     const ancestors = new Set();
     for (let node = editor; node; node = node.parentNode) ancestors.add(node);
     let changed = false;
+    let staleSent = false;
     function observe(records) {
       changed ||= records.some(record => {
         // Sites may restyle the composer when the user moves to the panel.
@@ -319,6 +506,26 @@ export function fieldOperation(action, token, expectedURL, replacement, excluded
         }
         return editor.contains(record.target) || Array.from(record.removedNodes).some(node => ancestors.has(node));
       });
+      if (!replySnapshot || staleSent || !records.length) return;
+      // Mail clients update timestamps and action menus without changing the message.
+      // Compare the actual bound nodes and rendered text before invalidating the review.
+      if (!changed && records.some(record => replySnapshot.nodes[0].contains(record.target))) {
+        try {
+          changed = !sameReply();
+        } catch {
+          changed = true;
+        }
+      }
+      if (changed) {
+        staleSent = true;
+        try {
+          if (typeof chrome !== "undefined") {
+            chrome.runtime?.sendMessage?.({type: "mail-context-stale", token})?.catch(() => {});
+          }
+        } catch {
+          // The extension may have unloaded. Local verification still fails closed.
+        }
+      }
     }
     const observer = new MutationObserver(observe);
     observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
@@ -360,14 +567,14 @@ export function fieldOperation(action, token, expectedURL, replacement, excluded
       if (changed || editorError() || !sameSelection() || isGmailBody() !== gmailBody || isOutlookBody() !== outlookBody ||
           (!focusBelongs(active) && (document.hasFocus() || active !== document.body))) return false;
       try {
-        return read() === text;
+        return read() === text && sameReply();
       } catch {
         return false;
       }
     }
 
     function apply(replacement) {
-      if (!richEdit || typeof replacement !== "string" || replacement.length > limit || !replacement.isWellFormed() ||
+      if ((replySnapshot && !selected) || !richEdit || typeof replacement !== "string" || replacement.length > limit || !replacement.isWellFormed() ||
           !replacement.trim() || replacement === text ||
           (!fullLines && replacement.includes("\n")) ||
           /[\u0000-\u0008\u000b-\u001f\u007f]/.test(replacement)) {
@@ -471,8 +678,8 @@ export function fieldOperation(action, token, expectedURL, replacement, excluded
       }
       return new Promise(resolve => setTimeout(() => resolve({ applied: true, retained: retained() }), 0));
     }
-    globalThis[key] = { token, rich: true, close, valid, apply };
-    return { kind: "Rich editor", rich: true, ...(richEdit ? { richEdit: true, fullLines } : { editIssue }),
+    globalThis[key] = { token, rich: true, close, valid, apply, replyContext };
+    return { kind: "Rich editor", rich: true, ...(mailSite ? { mailSite } : {}), ...(richEdit ? { richEdit: true, fullLines } : { editIssue }),
       ...(outlookBody && richEdit ? { outlookPaste: true } : {}), selected, text, multiline: true };
   }
 
@@ -563,9 +770,12 @@ export function fieldOperation(action, token, expectedURL, replacement, excluded
   }
 
   if (action === "apply" && previous?.token === token && previous.rich) return previous.apply(replacement);
-  if (previous?.token !== token || !previous.valid()) {
+  if (!previous || previous.token !== token || !previous.valid()) {
     if (previous?.token === token) previous.close();
     return stale;
+  }
+  if (["replyTarget", "replyThread", "clearReply"].includes(action)) {
+    return previous.rich ? previous.replyContext(action) : stale;
   }
   if (action === "verify") return { ok: true };
   if (action !== "apply" || previous.rich || previous.pageSelection) return stale;

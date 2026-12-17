@@ -1,3 +1,4 @@
+import {verifyMailContext} from './mail_context_case.mjs';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 
@@ -6,6 +7,7 @@ const {fieldOperation} = await import(`data:text/javascript;base64,${Buffer.from
 
 export async function verifyMail(controls) {
   const {js, click, focus, wait, shown, text, status, propose, replacement, page, call, product} = controls;
+  await verifyMailContext(js);
   await verifyRichEditorDOM(js);
   await verifyMailReplacement(js);
   await verifyOutlookAndGenericDOM(js);
@@ -298,7 +300,7 @@ async function verifyRichEditorDOM(evaluate) {
     return { full, verified, hidden, selected, switched, crosses, wrapped, beforeWrapped, changed, empty,
       draft, validDraft, transparent, restricted, unknownAutocomplete };
   })()`);
-  assert.deepEqual(result.full, {kind:'Rich editor', rich:true, selected:false, text:'Hello colleague\n\nSecond line', multiline:true,
+  assert.deepEqual(result.full, {kind:'Rich editor', rich:true, mailSite:'gmail', selected:false, text:'Hello colleague\n\nSecond line', multiline:true,
     editIssue:'Select the words to replace for direct editing.'});
   assert.deepEqual(result.verified, {ok:true});
   assert.match(result.hidden.error, /changed/);
@@ -448,6 +450,80 @@ async function verifyDraftPanel({js, ui, click, text, shown, focus, wait, status
         draft.dataset.pastes = String(Number(draft.dataset.pastes || 0) + 1);
       });
     }
+  })()`);
+  await js(`(() => {
+    const main = document.createElement('section');
+    main.setAttribute('role','main');
+    main.setAttribute('data-app-section','ConversationContainer');
+    main.innerHTML = '<article class="adn" data-itempart-id="1" data-message-id="1">' +
+      '<div role="heading" aria-level="3"><span class="gD" data-lpc-hover-target-id="contact" role="button">Sam</span></div>' +
+      '<div class="a3s" role="document" aria-label="Message body">Meeting time?<blockquote>Old quote</blockquote></div>' +
+      '<div aria-label="Reply"></div></article>' +
+      '<article class="adn" data-itempart-id="2" data-message-id="2">' +
+      '<div role="heading" aria-level="3"><span class="gD" data-lpc-hover-target-id="contact" role="button">Alex</span></div>' +
+      '<div class="a3s" role="document" aria-label="Message body">Omit me</div></article>';
+    document.body.append(main);
+    const reply = main.querySelector('[aria-label="Reply"]');
+    if ('${site}' === 'gmail') {
+      // Gmail places the reply region beside the received message inside the same list item.
+      const list = document.createElement('div');
+      list.setAttribute('role', 'list');
+      for (const card of [...main.children]) {
+        const item = document.createElement('div');
+        item.setAttribute('role', 'listitem');
+        item.append(card);
+        list.append(item);
+      }
+      main.append(list);
+      reply.setAttribute('role', 'region');
+      reply.setAttribute('aria-label', 'Re: Fixture');
+      reply.innerHTML = '<button aria-label="Type of response"></button>';
+      list.firstElementChild.append(reply);
+    }
+    reply.insertAdjacentHTML('beforeend', '<input aria-label="Subject" value="Re: Fixture">');
+    reply.append(${editor});
+  })()`);
+  await focus(id);
+  await js(`getSelection().selectAllChildren(${editor}.firstChild.childNodes[1])`);
+  await click('#field-capture');
+  await wait(() => shown('#mail-context'), site + ' mail controls');
+  const before = (await logs()).length;
+  await click('#reply-thread');
+  await wait(async () => (await text('#reply-summary')).includes('2 included'), site + ' thread').catch(async error => {
+    throw new Error(error.message + '. Panel status: ' + await text('#status') + ' / ' + await text('#reply-summary'));
+  });
+  assert.match(await text('#reply-messages'), /Meeting time/);
+  assert.doesNotMatch(await text('#reply-messages'), /Old quote|Private/);
+  await click('#reply-messages article:last-child button');
+  await wait(async () => (await text('#reply-summary')).includes('1 included'), 'remove message');
+  assert.equal((await logs()).length, before);
+  await propose('single');
+  const sent = (await logs()).at(-1);
+  assert.deepEqual(JSON.parse(sent.page.text).messages, [{sender:'Sam',text:'Meeting time?',replyTarget:true}]);
+  assert.doesNotMatch(JSON.stringify(sent), /Omit me|Old quote|Private/);
+  await click('#edit-discard');
+  if (site === 'gmail') {
+    await focus(id);
+    await js(`(() => {
+      const draft = ${editor};
+      draft.innerHTML = '<br>';
+      getSelection().collapse(draft, 0);
+    })()`);
+    await click('#field-capture');
+    await wait(() => shown('#mail-context'), 'blank inline reply');
+    await click('#reply-target');
+    await wait(async () => (await text('#reply-summary')).includes('1 included'), 'one reply target');
+    await propose('single');
+    assert.equal(await shown('#edit-apply'), false);
+    assert.equal(await shown('#edit-copy'), true);
+    assert.equal(await js(editor + '.innerHTML'), '<br>');
+    await click('#edit-discard');
+    await js(`${editor}.innerHTML = ${JSON.stringify(original)}`);
+  }
+  await js(`(() => {
+    const main = ${editor}.closest('[role=main]');
+    document.body.append(${editor});
+    main.remove();
   })()`);
   async function review() {
     await focus(id);

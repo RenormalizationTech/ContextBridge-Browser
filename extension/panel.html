@@ -39,6 +39,16 @@
       <button id="site-context" type="button" hidden>Capture cell output</button>
       <button id="site-action" type="button" hidden>Review cell run</button>
     </div>
+    <section id="mail-context" hidden aria-label="Conversation context">
+      <strong>Conversation context</strong>
+      <div class="project-actions">
+        <button type="button" id="reply-target">Reply target</button>
+        <button type="button" id="reply-thread">Visible thread</button>
+        <button type="button" id="reply-clear" hidden>Clear context</button>
+      </div>
+      <p class="note" id="reply-summary" role="status"></p>
+      <div id="reply-messages"></div>
+    </section>
     <section id="form-workflow" hidden aria-label="Fill a form">
       <p class="note">Use facts you supply to suggest answers for multiple questions. Review the answers before filling the form.</p>
       <label for="form-facts">Facts to share (one Label: value per line)</label>

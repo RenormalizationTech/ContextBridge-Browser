@@ -55,6 +55,18 @@ Choose **Revoke** beside a saved permission to remove it. The browser can keep a
 
 **Received messages and other page text.** Highlight a passage to preview it in **Selection**. **Send** asks about the current selection. To keep the exact passage for review, click **Capture field**. If the selection changes before sending, capture it again. **Back to page** restores automatic previews.
 
+### Reply with context in Gmail and Outlook
+
+1. Open the message you want to answer. Expand any earlier messages you want to include. Start an inline reply, focus the draft and click **Capture field**. Select the words you want to replace if the draft already contains text.
+2. Choose **Reply target** to preview the message you’re answering or **Visible thread** for expanded messages in that conversation. Opening a draft or remembering website access does not request conversation history.
+3. Expand each message to review the sender and text. Use **Remove** to exclude it or **Clear context** to return to draft editing. Check for sensitive details in the text, including unmarked signatures. ContextBridge skips recognized signatures, quotations, attachment controls and collapsed messages. It never expands trimmed content.
+4. Enter instructions and choose **Draft reply**. This sends the captured draft or selection and the listed messages to the selected provider in a single isolated request. File attachments are unavailable in this mode. The panel keeps these messages out of ordinary chat. Codex requests an ephemeral thread and Claude Code disables session persistence. Local retention by Antigravity and GitHub Copilot is unverified. Provider data policies still apply.
+5. Review the proposed text. Use **Copy suggestion** for empty replies. **Apply once** is available for supported selections after the panel rechecks the draft and thread. You send the email yourself.
+
+The first release recognizes English inline reply layouts with a clear link to the source message. Other languages and layouts may require manual selection. A sender label containing an email address appears as **Sender**.
+
+The panel reserves space for the reply target and draft, then fits nearby whole messages within 24,000 characters including JSON formatting. It reports omissions. For very long or ambiguous conversations, multiple open composers, pop-outs or unsupported layouts, select a passage manually and use **Send**. On supported mail hosts, ordinary page questions require a selection. A changed draft or conversation may require recapture.
+
 **Drafts in Gmail and Outlook**
 
 1. Select the text you wrote and click **Capture field**. For a new empty draft, click inside the body first. If the extension recognizes a quote or signature boundary, it can also capture the text above it. Otherwise, select your own text manually. Check the preview before sending.
@@ -131,7 +143,7 @@ Run `node tests/verify_browser.mjs` on macOS to exercise Chrome and Edge with di
 
 - **Site access** — The disposable extension has a preapproved localhost host pattern. The fixture switches between this site, a tab with a toolbar grant and an unauthorized tab. Browser consent dialogs require a separate manual check.
 - **Providers** — Codex, Claude Code, Antigravity and Copilot each receive a random selection and a synthetic text file. The picker supplies a test file. The real panel reads it and negotiates the connection. The fixture checks model and effort settings, follow-up context, streaming, cancellation, recovery, provider switches, isolated edits and rejected handshakes.
-- **Mail** — Gmail and Outlook fixtures share checks for selected text, signature and quote exclusion, review, rejection after manual edits and one-time application. Gmail covers blank and cleared drafts, multiline changes and browser undo. Outlook simulates both ignored and handled paste events. Live mailbox verification is recorded in the [roadmap](plan.md#rich-editor-rollout). Provider-side history needs separate checks.
+- **Mail** — Synthetic threads check reply targeting, message removal, hidden content, stale replies and the exact payload sent to the helper. Gmail and Outlook fixtures share checks for selected text, signature and quote exclusion, review, rejection after manual edits and one-time application. Gmail covers blank and cleared drafts, multiline changes and browser undo. Outlook simulates both ignored and handled paste events. Live mailbox verification is recorded in the [roadmap](plan.md#rich-editor-rollout). Provider-side history needs separate checks.
 
 For signed-in verification, explicitly run `node tests/verify_browser.mjs --live`. This uses the production helper and sends up to **24 synthetic requests** using the installed CLIs and their normal sign-ins. Each combination asks for the two random values, asks for them in reverse order alongside a fresh value from the updated page without reattaching the file, then cancels a long response after streaming starts. It selects an alternative model and effort where available. Inspect the reported settings and failures before recording a live pass. A completed reply that arrives before cancellation does not pass the cancellation check.
 

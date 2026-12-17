@@ -66,3 +66,11 @@ select { display: block; width: 100%; margin-top: 2px; padding: 5px; color: inhe
 .form-answer-detail, .form-answer-issue { margin: 6px 0 0; white-space: pre-wrap; }
 .form-answer-issue:empty { display: none; }
 #form-destination { overflow-wrap: anywhere; }
+#mail-context { margin: 9px 0; padding: 8px; border: 1px solid var(--line); border-radius: 7px; }
+#mail-context .project-actions { margin-top: 6px; }
+#mail-context button { padding: 4px 8px; font-size: 12px; }
+#reply-summary { margin: 4px 0; }
+#reply-messages { max-height: 24dvh; overflow-y: auto; }
+#reply-messages article { margin: 6px 0; padding: 6px; background: var(--paper); font-size: 13px; }
+#reply-messages summary { cursor: pointer; overflow-wrap: anywhere; font-weight: 600; }
+#reply-messages p { unicode-bidi: plaintext; }

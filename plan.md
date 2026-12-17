@@ -39,6 +39,12 @@ The product goal is to help users decide exactly what to share with an interacti
 
 The live editor checks cover one test project and one Drive notebook. Local fixtures cover stale targets and approvals, missing or ambiguous transitions, changed or identical results, cancellation of observation, and timeouts. Colab iframe, hidden, and rich output remains outside capture. Overleaf reports a PDF without verified compiler status as unverified. **Stop watching** ends panel observation, while interruption remains in the site's own controls. [Panel instructions and verification](README.md#overleaf-and-google-colab)
 
+## Email reply with context (v0.2.1)
+
+Opt-in reply target and visible thread capture share the existing isolated edit workflow. The draft and approved reference messages travel as structured field text. The panel requires a selection for ordinary page questions on supported mail hosts. Empty contextual replies use manual paste.
+
+On 2026-12-17, Gmail and Outlook in Edge each passed Reply target and Visible thread preview for a single-message test conversation. Codex generated a copy-only suggestion for each empty reply. Neither draft was modified or sent. Multi-message selection, removal and earlier reply targets were tested with synthetic conversations in Chrome and Edge.
+
 ## Rich editor rollout
 
 1. **Synthetic checks complete.** Chrome and Edge fixtures covered exact selection, quote and signature cutoffs, empty drafts, and stale captures. The panel test verifies that **Copy suggestion** calls the clipboard with the reviewed text.

@@ -3,11 +3,18 @@ import { readAttachment, readProjectAttachment, TEXT_EXTENSIONS, fitsNativeMessa
 import { loadModels, resetModels, pendingModels, refreshModelEfforts, setSettingsBusy, turnSettings } from "./models.js";
 import { providerError } from "./provider-errors.js";
 import { fieldOperation, editRequest, parseEdit } from "./field.js";
+import { mailHosts, prepareReply, replyPayload, replyRequest } from "./mail-context.js";
 import { formOperation } from "./form-capture.js";
 import { buildFormRequest, formMatchPrompt, parseFormMatches } from "./form-plan.js";
 import { isOverleafProject, overleafCaptureMessage, overleafEditorOperation, sameOverleafSnapshot } from "./overleaf.js";
 import { installPreview, previewChannel } from "./page-preview.js";
 
+const mailContext = document.querySelector("#mail-context");
+const replyTarget = document.querySelector("#reply-target");
+const replyThread = document.querySelector("#reply-thread");
+const replyClear = document.querySelector("#reply-clear");
+const replySummary = document.querySelector("#reply-summary");
+const replyMessages = document.querySelector("#reply-messages");
 const fieldCapture = document.querySelector("#field-capture");
 const fieldClear = document.querySelector("#field-clear");
 const suggestEdit = document.querySelector("#suggest-edit");
@@ -147,7 +154,97 @@ function canSuggest(target) {
     (!target.colab || target.colabEdit) && (!target.overleaf || target.overleafEdit);
 }
 
+function renderReply() {
+  const preview = field?.replyPreview;
+  mailContext.hidden = !field?.mailSite || Boolean(proposal) || Boolean(field?.replySent);
+  replyTarget.hidden = replyThread.hidden = Boolean(preview);
+  replyClear.hidden = !preview;
+  replyTarget.disabled = replyThread.disabled = replyClear.disabled = busy;
+  replyMessages.replaceChildren();
+  if (!preview) {
+    replySummary.textContent = "Optional. Preview the message you’re answering or the expanded conversation.";
+    return;
+  }
+  const { included, omitted } = preview;
+  const count = replyPayload(field.text, included).length;
+  const skipped = omitted ? " " + omitted + " omitted for length." : "";
+  const retention = ["agy", "copilot"].includes(provider.value)
+    ? " Local session retention is unverified for this provider."
+    : " Provider history settings may retain them.";
+  replySummary.textContent = included.length + " included · " + count + " / 24,000 characters." + skipped +
+    " Draft reply shares the draft and listed messages once with " + providerLabel(provider.value) +
+    "." + retention;
+  for (const message of included) {
+    const row = document.createElement("article");
+    const details = document.createElement("details");
+    details.open = message.replyTarget || included.length === 1;
+    const summary = document.createElement("summary");
+    summary.textContent = (message.sender || "Message") + (message.replyTarget ? " · Reply target" : "");
+    const body = document.createElement("p");
+    body.textContent = message.text;
+    details.append(summary, body);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Remove";
+    remove.setAttribute("aria-label", "Remove message from " + (message.sender || "conversation"));
+    remove.disabled = busy;
+    remove.addEventListener("click", () => {
+      if (busy || field?.replyPreview !== preview) return;
+      if (included.length === 1) return changeReply("clearReply");
+      preview.included = included.filter(item => item !== message);
+      renderReply();
+    });
+    row.append(details, remove);
+    replyMessages.append(row);
+  }
+}
+
+async function changeReply(action) {
+  const target = field;
+  if (busy || !target?.mailSite || proposal || target.replySent) return;
+  if (attachment) {
+    status.textContent = "Remove the attachment before including a conversation.";
+    return;
+  }
+  const attempt = generation;
+  renderBusy(true, false);
+  status.textContent = "";
+  try {
+    await verifyField(target);
+    const { result, documentId } = await fieldScript(action, target);
+    if (attempt !== generation || field !== target) return;
+    if (documentId !== target.documentId || !result) throw new Error("The conversation changed. Capture it again.");
+    if (result.error) {
+      await verifyField(target);
+      if (field === target) status.textContent = result.error + " You can also select message text manually.";
+      return;
+    }
+    await verifyField(target);
+    if (attempt !== generation || field !== target) return;
+    try {
+      target.replyPreview = action === "clearReply" ? undefined : prepareReply(target.text, result);
+    } catch (error) {
+      const cleared = await fieldScript("clearReply", target);
+      if (!cleared.result?.ok) throw new Error("The conversation changed. Capture it again.");
+      if (field === target) status.textContent = error.message;
+      return;
+    }
+    setContextCollapsed(false);
+  } catch (error) {
+    if (attempt !== generation) return;
+    clearField();
+    status.textContent = error.message;
+  } finally {
+    if (attempt === generation) renderBusy(false);
+  }
+}
+
+replyTarget.addEventListener("click", () => changeReply("replyTarget"));
+replyThread.addEventListener("click", () => changeReply("replyThread"));
+replyClear.addEventListener("click", () => changeReply("clearReply"));
+
 function renderFieldControls() {
+  renderReply();
   fieldCapture.disabled = fieldClear.disabled = formCapture.disabled = busy;
   reset.disabled = applying;
   const site = siteProfile(field);
@@ -188,6 +285,14 @@ function renderFieldControls() {
   fileControls.hidden = batch || Boolean(proposal) || Boolean(siteApproval);
   questionLabel.textContent = editingDraft ? "Describe an edit or ask a question" :
     canSuggest(field) ? "Ask about this field or describe an edit" : fieldOnly ? "Ask about this context" : "Ask about this page";
+  suggestEdit.textContent = field?.replyPreview ? "Draft reply" : "Suggest edit";
+  if (field?.replyPreview) {
+    send.hidden = send.disabled = fileControls.hidden = true;
+    questionLabel.textContent = "Reply instructions";
+    question.placeholder = "Agree and suggest 3 pm";
+    shortcuts.textContent = "Enter to draft a reply · Shift+Enter for a new line";
+    suggestEdit.title = "Share the previewed messages and draft with " + providerLabel(provider.value);
+  }
   send.title = `Share your question, current context, and any attached file with ${providerLabel(provider.value)}`;
 }
 
@@ -712,7 +817,8 @@ formApply.addEventListener("click", async () => {
 
 editDiscard.addEventListener("click", () => {
   if (!proposal || busy) return;
-  clearProposal();
+  if (proposal.target.replySent) clearField();
+  else clearProposal();
   renderFieldControls();
   status.textContent = "Suggestion discarded.";
 });
@@ -721,6 +827,19 @@ editCopy.addEventListener("click", async () => {
   if (busy || !proposal?.target.rich) return;
   const current = proposal;
   try {
+    if (current.target.replySent) {
+      try {
+        await verifyField(current.target);
+      } catch {
+        if (current === proposal) {
+          clearField();
+          renderFieldControls();
+          status.textContent = "The reply changed. Capture it again.";
+        }
+        return;
+      }
+      if (proposal !== current || busy) return;
+    }
     await navigator.clipboard.writeText(current.replacement);
     if (proposal === current) {
       status.textContent = current.target.selected
@@ -733,6 +852,7 @@ editCopy.addEventListener("click", async () => {
 });
 
 function draftEditIssue(target, replacement) {
+  if (target.replySent && !target.selected) return "Copy the reply and paste it into your draft to protect existing history.";
   if (target.editIssue) return target.editIssue;
   if (!target.richEdit || (!target.selected && target.text !== "")) return "Review the suggestion before copying it.";
   if (!replacement.trim()) return "Direct editing requires a nonempty replacement.";
@@ -779,7 +899,7 @@ editApply.addEventListener("click", async () => {
     applying = false;
     if (attempt === generation) {
       clearField();
-      if (keepCopy) {
+      if (keepCopy && !target.replySent) {
         proposal = accepted;
         editReplacement.textContent = replacement;
         editApply.hidden = true;
@@ -975,7 +1095,7 @@ function appendMessage(role, content, context) {
 }
 
 // This function executes in the authorized tab's isolated world.
-function readPage(excluded) {
+function readPage(excluded, mail) {
   if (!["http:", "https:"].includes(location.protocol) || !document.body) return null;
   const selected = window.getSelection();
   const fields = [...document.querySelectorAll(excluded)];
@@ -985,6 +1105,8 @@ function readPage(excluded) {
   }
   const selection = range ? selected.toString().trim() : "";
   if (range && !selection) return { error: "The selection has no readable text. Select text or clear the selection." };
+  const mailbox = mail.includes(location.hostname);
+  if (mailbox && !selection) return { error: "Select a message or capture a reply before asking about mail." };
   let bodyText = "";
   if (!selection) {
     // Keep normal rendered text when there are no editable or explicitly private
@@ -1015,7 +1137,7 @@ function readPage(excluded) {
   }
   return {
     source: selection ? "selection" : "page",
-    title: document.title.slice(0, 300).toWellFormed(),
+    title: mailbox ? "Mail selection" : document.title.slice(0, 300).toWellFormed(),
     origin: location.origin.slice(0, 2048),
     text: (selection || bodyText).slice(0, 24000).toWellFormed(),
   };
@@ -1179,6 +1301,7 @@ async function refreshPreview(loading = false) {
       if (preview !== connection || fieldOnly) return;
       if (blocked) showContext("Selection unavailable", "The selection touches a field or private area.");
       else if (selection) showContext("Selection", selection);
+      else if (mailHosts.includes(url.hostname)) showContext("Mail", "Select a message or capture a reply to include conversation context.");
       else showContext("Page text", title || originOf(tab.url));
     });
     connection.onDisconnect.addListener(() => {
@@ -1199,7 +1322,7 @@ async function capture(tab) {
     [result] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: readPage,
-      args: [excludedPageFields],
+      args: [excludedPageFields, mailHosts],
     });
   } catch {
     throw new Error(`This page is unavailable. ${tabHint}`);
@@ -1210,6 +1333,9 @@ async function capture(tab) {
   }
   const page = result?.result;
   if (page?.error) throw new Error(page.error);
+  if (mailHosts.includes(new URL(tab.url).hostname) && page?.source !== "selection") {
+    throw new Error("Select a message or capture a reply before asking about mail.");
+  }
   if (!page?.text) throw new Error("This page has no readable text. Choose another web page.");
   if (originOf(tab.url) !== page.origin) {
     throw new Error("The active page changed. Send again to use the current page.");
@@ -1223,7 +1349,7 @@ function currentConnection(isolated) {
 
 function connect(providerName, isolated) {
   const connection = chrome.runtime.connectNative(host);
-  connection.onMessage.addListener((message) => {
+  connection.onMessage.addListener(async (message) => {
     if (currentConnection(isolated) !== connection) return;
     if (message.type === "capabilities" && message.attachment === attachmentProtocol) {
       connectionCapabilities.set(connection, true);
@@ -1232,6 +1358,7 @@ function connect(providerName, isolated) {
         if (typeof message.text !== "string" || editTurn.text.length + message.text.length > 160000) {
           editConnection = editTurn = undefined;
           connection.disconnect();
+          if (field?.replySent) clearField();
           status.textContent = "The provider’s edit response exceeded the supported format.";
           renderBusy(false);
           return;
@@ -1246,14 +1373,28 @@ function connect(providerName, isolated) {
       status.textContent = providerError(providerName, message.diagnostic) || message.message || label;
       if (isolated) {
         const { target, text, facts } = editTurn;
-        editTurn = undefined;
         const completed = message.type === "done" && message.status === "completed" && !cancel.disabled && target === field;
         const matches = completed && facts ? parseFormMatches(text, target.formCapture, facts) : undefined;
         let replacement = completed && !facts ? parseEdit(text, target) : undefined;
+        let staleReply = false;
+        if (target.replySent && completed) {
+          if (!replacement?.trim()) replacement = undefined;
+          try {
+            await verifyField(target);
+          } catch {
+            if (editConnection !== connection) return;
+            staleReply = true;
+            replacement = undefined;
+          }
+          if (editConnection !== connection || target !== field) return;
+        }
         if (replacement !== undefined && target.colabEdit && target.colabSnapshot.eol === "\r\n") {
           replacement = replacement.replaceAll("\n", "\r\n");
         }
-        if (matches) {
+        editTurn = undefined;
+        if (staleReply || (target.replySent && cancel.disabled)) {
+          status.textContent = "The conversation changed. Capture the reply again.";
+        } else if (matches) {
           renderFormReview(target, matches, providerName);
           status.textContent = "Review each answer and its source before applying.";
         } else if (replacement !== undefined) {
@@ -1373,6 +1514,8 @@ async function submitTurn(intent = "ask") {
   const batch = intent === "form";
   const isolated = intent !== "ask";
   const selectedField = field;
+  const preview = selectedField?.replyPreview;
+  if (selectedField?.replySent || (preview && (intent !== "edit" || attachment))) return;
   const prepared = batch ? formPrepared : undefined;
   if (batch !== Boolean(selectedField?.formCapture) ||
       (batch && (!prepared || formFacts.value !== prepared.draft))) return;
@@ -1401,7 +1544,9 @@ async function submitTurn(intent = "ask") {
     const settings = turnSettings();
     if (selectedField) await verifyField(selectedField);
     const { tabId, page: capturedPage } = selectedField ?? await capture(tab);
-    const page = batch ? {...capturedPage, text: prepared.text} : capturedPage;
+    let page = capturedPage;
+    if (batch) page = { ...capturedPage, text: prepared.text };
+    if (preview) page = { ...capturedPage, title: "Email reply", text: replyPayload(selectedField.text, preview.included) };
     if (attempt !== generation) return;
     if (project && (project.tabId !== tabId || project.origin !== page.origin)) {
       project = undefined;
@@ -1424,7 +1569,11 @@ async function submitTurn(intent = "ask") {
       attempt = generation;
       renderBusy(true, false);
     }
-    const request = { type: "ask", question: batch ? formMatchPrompt : isolated ? editRequest(prompt, selectedField) : prompt,
+    let instruction = prompt;
+    if (batch) instruction = formMatchPrompt;
+    else if (preview) instruction = replyRequest(prompt);
+    else if (isolated) instruction = editRequest(prompt, selectedField);
+    const request = { type: "ask", question: instruction,
       page, ...(selectedProvider === "codex" ? settings : {}),
       ...(selectedAttachment ? { attachment: selectedAttachment } : {}) };
     if (!fitsNativeMessage(request)) throw new Error("The message is too large to send. Reduce the question or page selection.");
@@ -1467,6 +1616,10 @@ async function submitTurn(intent = "ask") {
       editTurn = { target: selectedField, text: "", facts: prepared?.facts };
     }
     connection.postMessage(request);
+    if (preview) {
+      selectedField.replySent = true;
+      selectedField.replyPreview = undefined;
+    }
     if (!isolated) {
       scope = { tabId, origin: page.origin, rich: Boolean(selectedField?.rich) };
       appendMessage("You", prompt, `${page.source === "field" ? page.title : (page.source === "selection" ? "Selection" : "Page text") + " · " + (page.title || page.origin)}${selectedAttachment ? ` · File: ${selectedLabel}` : ""}`);
@@ -1514,6 +1667,7 @@ cancel.addEventListener("click", () => {
       const previous = editConnection;
       editConnection = editTurn = undefined;
       previous.disconnect();
+      if (field?.replySent) clearField();
       status.textContent = "Helper disconnected.";
       renderBusy(false);
     } else newChat("Helper disconnected.");
@@ -1561,6 +1715,11 @@ chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
   void refreshPreview(change.status === "loading");
 });
 chrome.runtime.onMessage.addListener((message, sender) => {
+  if (message.type === "mail-context-stale" && field?.mailSite && !applying &&
+      sender.tab?.id === field.tabId && sender.documentId === field.documentId && message.token === field.token) {
+    newChat("The conversation changed. Capture the reply again.");
+    return;
+  }
   if (message.type !== "page-access" || sender.tab) return;
   void panelWindow.then((id) => {
     if (id === message.windowId) void refreshPreview();

@@ -97,7 +97,8 @@ await writeFile(resolve(manifestDir, host + '.json'), JSON.stringify({
 }));
 const browser = spawn(binary, [
   '--user-data-dir=' + profile, '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
-  '--no-first-run', '--no-default-browser-check', '--disable-background-networking', 'about:blank',
+  '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
+  '--disable-backgrounding-occluded-windows', 'about:blank',
 ], {stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe']});
 const exited = new Promise(resolve => {
   browser.once('error', error => { console.error(error.message); resolve(); });
