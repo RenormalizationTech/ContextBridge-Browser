@@ -1,0 +1,14 @@
+{
+  "name": "contextbridge-render",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@vscode/markdown-it-katex": "1.1.2",
+    "esbuild": "0.25.12",
+    "highlight.js": "11.12.0",
+    "katex": "0.18.9",
+    "markdown-it": "14.3.2"
+  }
+}

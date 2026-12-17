@@ -1,0 +1,114 @@
+.rich-reply {
+  --gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  margin-top: 7px;
+  overflow-wrap: anywhere;
+}
+html.compact .rich-reply { --gap: 6px; }
+.rich-reply :is(p, ul, ol, blockquote, pre, .code-block, .table-wrap, .math-display) {
+  margin: var(--gap) 0;
+}
+.rich-reply p { white-space: normal; }
+.rich-reply :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1em 0 .4em;
+  font-size: 1em;
+  line-height: 1.35;
+  font-weight: 650;
+}
+.rich-reply h1 { font-size: 1.3em; }
+.rich-reply h2 { font-size: 1.16em; }
+.rich-reply h3 { font-size: 1.06em; }
+.rich-reply > :first-child { margin-top: 0; }
+.rich-reply a { color: var(--green); text-underline-offset: .16em; }
+.rich-reply .link-host { color: var(--sub); font-size: .9em; }
+.rich-reply hr { border: 0; border-top: 1px solid var(--line); margin: 1em 0; }
+.rich-reply :is(ul, ol) { padding-inline-start: 1.6em; }
+.rich-reply li::marker { color: var(--green); }
+.rich-reply li + li, .rich-reply li :is(ul, ol, p) { margin-block: .25em; }
+.rich-reply blockquote {
+  padding-inline-start: var(--gap);
+  border-inline-start: 3px solid var(--green);
+  color: var(--sub);
+}
+.rich-reply blockquote blockquote { border-color: var(--line); }
+
+.rich-reply code {
+  font: .9em/1.5 ui-monospace, Menlo, Consolas, monospace;
+  background: var(--tint);
+  padding: .1em .3em;
+  border-radius: 4px;
+}
+.rich-reply :is(.code-block, .table-wrap) {
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--card);
+}
+.rich-reply .code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px var(--gap);
+  border-bottom: 1px solid var(--line);
+  color: var(--sub);
+  font-size: 12px;
+}
+.rich-reply :is(.copy-code, .copy-reply) {
+  min-height: 28px;
+  padding: 2px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--sub);
+  font-size: 12px;
+}
+.rich-reply :is(.copy-code, .copy-reply):enabled:hover {
+  background: var(--tint);
+  color: var(--green);
+}
+.rich-reply .copy-reply { margin-inline-start: -6px; }
+
+.rich-reply :is(pre, .table-wrap, .math-display, .math-inline) {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-wrap: normal;
+  overscroll-behavior-inline: contain;
+}
+.rich-reply pre {
+  padding: var(--gap);
+  white-space: pre;
+  tab-size: 4;
+  font-size: 1em;
+}
+.rich-reply .code-block pre { margin: 0; }
+.rich-reply pre > code {
+  display: block;
+  padding: 0;
+  background: transparent;
+  color: var(--ink);
+}
+.rich-reply :is(.hljs-comment, .hljs-quote, .hljs-meta) { color: var(--sub); }
+.rich-reply :is(.hljs-keyword, .hljs-selector-tag, .hljs-type, .hljs-built_in) {
+  color: light-dark(#77419c, #d2a6fa);
+}
+.rich-reply :is(.hljs-string, .hljs-regexp, .hljs-addition, .hljs-attribute) { color: var(--green); }
+.rich-reply :is(.hljs-title, .hljs-name, .hljs-attr, .hljs-section) {
+  color: light-dark(#185b99, #94caff);
+}
+.rich-reply :is(.hljs-number, .hljs-literal, .hljs-symbol, .hljs-deletion) {
+  color: light-dark(#99421c, #ffb68f);
+}
+
+.rich-reply table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.rich-reply :is(th, td) {
+  padding: .45em var(--gap);
+  vertical-align: top;
+  text-align: start;
+  border-bottom: 1px solid var(--line);
+}
+.rich-reply th { background: var(--tint); font-weight: 600; }
+.rich-reply tbody tr:last-child td { border-bottom: 0; }
+.rich-reply .math-display { display: block; padding-block: .35em; }
+.rich-reply .math-display .katex-display { margin: 0; width: max-content; min-width: 100%; }
+.rich-reply .math-inline { display: inline-block; vertical-align: middle; padding-block: .15em; }
+.rich-reply .math-inline .katex { white-space: nowrap; }

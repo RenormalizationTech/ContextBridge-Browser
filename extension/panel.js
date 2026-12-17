@@ -1,3 +1,4 @@
+import { formatReply } from "./reply.js";
 import { colabMessage, colabOperation, isColabNotebook, isColabSite } from "./colab.js";
 import { readAttachment, readProjectAttachment, TEXT_EXTENSIONS, fitsNativeMessage, requireAttachmentSupport } from "./attachment.js";
 import { loadModels, resetModels, pendingModels, refreshModelEfforts, setSettingsBusy, turnSettings } from "./models.js";
@@ -1075,6 +1076,10 @@ function newChat(message = "", preserveAttachment = false, preserveField = false
   renderBusy(false);
 }
 
+function nearTranscriptEnd() {
+  return transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop < 32;
+}
+
 function appendMessage(role, content, context) {
   const article = document.createElement("article");
   article.dataset.role = role;
@@ -1358,6 +1363,7 @@ function connect(providerName, isolated) {
     if (message.type === "capabilities" && message.attachment === attachmentProtocol) {
       connectionCapabilities.set(connection, true);
     } else if (message.type === "delta" && (isolated ? editTurn : reply) && !cancel.disabled) {
+      const follow = nearTranscriptEnd();
       if (isolated) {
         if (typeof message.text !== "string" || editTurn.text.length + message.text.length > 160000) {
           editConnection = editTurn = undefined;
@@ -1370,7 +1376,7 @@ function connect(providerName, isolated) {
         editTurn.text += message.text;
       } else reply.append(message.text);
       status.textContent = `${providerLabel(providerName)} is responding…`;
-      transcript.scrollTop = transcript.scrollHeight;
+      if (follow) transcript.scrollTop = transcript.scrollHeight;
     } else if ((message.type === "done" || message.type === "error") &&
         (isolated ? editTurn : reply || (!busy && !editConnection))) {
       const label = message.status === "interrupted" ? "Cancelled." : "Answer complete.";
@@ -1428,10 +1434,12 @@ function connect(providerName, isolated) {
         editConnection = undefined;
         connection.disconnect();
       } else {
+        const completed = message.type === "done" && message.status === "completed" && !cancel.disabled;
+        const follow = nearTranscriptEnd();
         if (reply && !reply.textContent) reply.textContent = status.textContent;
-        if (reply && field && message.type === "done" && message.status === "completed" && !cancel.disabled) {
-          setContextCollapsed(true);
-        }
+        else if (reply && completed) formatReply(reply);
+        if (reply && completed && field) setContextCollapsed(true);
+        if (reply && follow) transcript.scrollTop = transcript.scrollHeight;
         reply = undefined;
       }
       renderBusy(false);

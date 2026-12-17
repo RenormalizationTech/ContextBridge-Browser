@@ -194,7 +194,7 @@ function harness(modes, { enforceSiteAccess = false } = {}) {
           } };
         state.ports.push(port); return port;
       } } };
-  const context = { document, chrome, providerError, ...fieldTools, ...mailTools, ...overleafTools, ...colabTools,
+  const context = { document, chrome, providerError, formatReply() {}, ...fieldTools, ...mailTools, ...overleafTools, ...colabTools,
     crypto: {randomUUID: () => "token"}, navigator: {clipboard:{writeText: async text => {state.copied = text;}}},
     ...attachment, setSettingsBusy() {}, resetModels() {}, pendingModels() {}, refreshModelEfforts() {}, turnSettings: () => state.settings ?? {},
     loadModels: async () => { state.modelLoads++; }, installPreview: function installPreview() {}, previewChannel: 'fixture',

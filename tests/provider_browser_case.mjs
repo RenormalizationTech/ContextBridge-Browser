@@ -11,6 +11,8 @@ export async function verifyProviders({product, liveProvider, js, ui, click, tex
     control.dispatchEvent(new Event('change'));
   })()`);
   const ready = () => ui('!document.querySelector("#provider").disabled');
+  const reply = '#transcript article:last-child .rich-reply';
+  const shownReply = () => ui(`!!document.querySelector('${reply}')`);
   const answer = () => text('#transcript article:last-child p');
   const finish = async pattern => {
     await until(ready, 'provider completion', timeout);
@@ -81,9 +83,11 @@ export async function verifyProviders({product, liveProvider, js, ui, click, tex
     await until(async () => /is responding/.test(await text('#status')) || await ready(), 'first streamed text', timeout);
     assert.ok(!await ready() && (await answer()).length,
       'No cancellable streamed reply observed');
+    assert.equal(await shownReply(), false);
     await click('#cancel');
     await finish(/Cancelled/);
     if (!liveProvider) {
+      assert.equal(await shownReply(), false);
       const frames = (await logs()).slice(start);
       const codex = name === 'codex';
       assert.deepEqual(frames.map(f => f.type), [
@@ -104,6 +108,9 @@ export async function verifyProviders({product, liveProvider, js, ui, click, tex
       await submit('Check recovery after cancellation');
       await finish(/Answer complete/);
       assert.equal(await answer(), 'Recovered');
+      assert.equal(await shownReply(), true);
+      // Layout and clipboard behavior are shared across all providers.
+      if (codex) await verifyRenderedReply({ui, click, reply});
       const recovery = (await logs()).at(-1);
       assert.equal(recovery.provider, name);
       if (name === 'claude') assert.notEqual(recovery.connection, first.connection);
@@ -137,4 +144,35 @@ export async function verifyProviders({product, liveProvider, js, ui, click, tex
     console.log(label + ': PASS selection, file, follow-up, stream, cancel. Model=' +
       (settings.model || 'default') + ' effort=' + (settings.effort || 'default'));
   }
+}
+
+async function verifyRenderedReply({ui, click, reply}) {
+  assert.equal(await ui(`(async () => {
+    const {formatReply} = await import(chrome.runtime.getURL('reply.js'));
+    const sample = document.createElement('article');
+    const p = sample.appendChild(document.createElement('p'));
+    const long = '**bold**' + 'x'.repeat(64000);
+    p.textContent = long;
+    formatReply(p);
+    return sample.querySelector('p')?.textContent === long && !!sample.querySelector('.copy-reply');
+  })()`), true, 'oversized reply keeps plain text and copy');
+
+  assert.deepEqual(await ui(`Array.from(document.querySelectorAll('${reply} .link-host'), el => el.textContent)`),
+    [' (example.org)'], 'only named links need a hostname');
+  assert.equal(await ui(`['pre', '.table-wrap', '.math-display'].every(selector => {
+    const box = document.querySelector('${reply} ' + selector);
+    const transcript = document.querySelector('#transcript');
+    box.firstElementChild.style.minWidth = '2000px';
+    const fits = box.scrollWidth > box.clientWidth && transcript.scrollWidth <= transcript.clientWidth;
+    box.firstElementChild.style.minWidth = '';
+    return fits;
+  })`), true, 'wide content scrolls inside its own container');
+
+  // Keep test text off the user's clipboard.
+  await ui('Object.defineProperty(navigator, "clipboard", {configurable:true, value:{writeText: async s => {window.copied = s}}}); true');
+  await click(reply + ' .copy-code');
+  assert.equal(await ui('window.copied'), 'print("hello")\n');
+  await click(reply + ' .copy-reply');
+  assert.match(await ui('window.copied'), /## \*\*Result\*\*/);
+  await ui('delete navigator.clipboard');
 }

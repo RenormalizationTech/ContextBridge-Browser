@@ -72,7 +72,21 @@ while header := sys.stdin.buffer.read(4):
             if payload["question"].startswith("Propose replacement"):
                 answer = '{"replacement":"Reviewed text"}'
             elif payload["question"] == "Check recovery after cancellation":
-                answer = "Recovered"
+                answer = "Recovered" if provider != "codex" else r"""Recovered
+
+## **Result**
+
+\[\int_0^1 x^2\,dx = \frac{1}{3}\]
+
+| A | B |
+|---|---|
+| 1 | 2 |
+
+~~~python
+print("hello")
+~~~
+
+[Source](https://example.org/) <https://example.org>"""
             elif turn == 1:
                 passage = payload["page"]["text"]
                 attachment = payload["attachment"]["text"]

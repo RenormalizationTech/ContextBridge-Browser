@@ -43,7 +43,11 @@ In page Ask, reloading on the same origin keeps the conversation and updates the
 
 Use the sliders in the header to choose **System**, **Light** or **Dark** and toggle **Compact spacing**. The browser profile remembers these choices.
 
-Replies currently appear as plain text. Markdown syntax and screenshot references appear as text. See the [roadmap](plan.md#roadmap) for planned rendering support.
+### Reading replies
+
+Answers stream as plain text. When an answer finishes, the panel formats Markdown headings, lists, quotes, tables, links, code blocks and LaTeX equations. Use `$...$` or `\(...\)` for inline math and `$$...$$` or `\[...\]` for display math. Scroll wide code blocks, tables and equations horizontally. **Copy code** copies the code alone. **Copy reply** copies the original text including Markdown and LaTeX.
+
+Cancelled answers, errors, edit previews and replies over 64,000 characters stay plain text. The panel shows image references as text and opens HTTP(S) links only when clicked. Rendering runs locally using bundled libraries and fonts.
 
 ### Site access
 
@@ -140,6 +144,10 @@ python3 -B tests/smoke.py --sandbox-only
 ```
 
 The first two commands run focused unit tests without a CLI login (the second requires Node.js). The third tests macOS confinement with a temporary marker file. A separate opt-in command, `python3 -B tests/smoke.py`, uses your ChatGPT login and sends model requests to exercise Native Messaging, model and effort selection, attachments, streaming, follow-ups, cancellation, and an instruction in page text that asks Codex to read that marker. The smoke tests use temporary directories. Use the same `--codex` and `--auth-file` options as registration if needed. Restrictive parent sandboxes may prevent the macOS sandbox checks from starting.
+
+### Rebuilding the reply renderer
+
+The unpacked extension includes the generated assets in `extension/vendor/` and requires no install step. To regenerate them with Node.js 22 or later, run `npm ci --ignore-scripts` and `npm run build` from `tools/render/`. The build bundles Markdown-it, the VS Code math plugin, KaTeX and a subset of highlight.js languages. It also copies WOFF2 fonts and dependency licenses. Check the generated diff alongside any dependency changes.
 
 ### Site access, provider and mail verification
 
