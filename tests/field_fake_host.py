@@ -40,6 +40,8 @@ FACT_LABELS = {
 
 
 matrix = "--providers" in sys.argv
+access = "--access" in sys.argv
+previous_question = None
 provider = "codex"
 turn = 0
 while header := sys.stdin.buffer.read(4):
@@ -126,12 +128,18 @@ print("hello")
     if kind == "ask":
         payload = json.loads(question_input(request))
         turn += 1
+        record = {**payload, "turn": turn}
+        if access:
+            record["connection"] = os.getpid()
         with log.open("a") as stream:
-            stream.write(json.dumps({**payload, "turn": turn}) + "\n")
+            stream.write(json.dumps(record) + "\n")
         instruction = payload["question"].split("User instruction: ")[-1]
         if instruction == "delayed":
             time.sleep(1)
-        if payload["question"].startswith("Match only supplied facts"):
+        if access:
+            text = f"Previous question: {previous_question or 'none'}"
+            previous_question = payload["question"]
+        elif payload["question"].startswith("Match only supplied facts"):
             context = json.loads(payload["page"]["text"])
             facts = {fact["label"]: fact["id"] for fact in context["facts"]}
             text = json.dumps([[field["id"], facts.get(FACT_LABELS[field["question"]])]

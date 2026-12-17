@@ -67,6 +67,28 @@ export function turnSettings() {
   return { model: option.id, effort: effort.value || option.defaultEffort || undefined };
 }
 
+function showCatalog(saved) {
+  const fallback = catalog.models.find(option => option.id === catalog.defaultModel);
+  model.replaceChildren(
+    new Option(fallback ? `Default (${fallback.label})` : "CLI default", ""),
+    ...catalog.models.filter(o => agent !== "claude" || o.id !== "default")
+      .map(o => new Option(o.label, o.id)),
+  );
+  const hasSaved = catalog.models.some(o => o.id === saved.model);
+  model.value = hasSaved ? saved.model : "";
+  renderEffort(!saved.model || hasSaved ? saved.effort : "");
+}
+
+export function modelSnapshot() {
+  return { catalog, model: model.value, effort: effort.value };
+}
+
+export function restoreModels(name, saved) {
+  resetModels(name);
+  catalog = saved.catalog;
+  if (catalog) showCatalog(saved);
+}
+
 export function loadModels(host) {
   const name = agent;
   const requestId = ++revision;
@@ -86,17 +108,9 @@ export function loadModels(host) {
         status.textContent = providerError(name, response.diagnostic) || "CLI choices unavailable. Reopen settings to retry.";
         return;
       }
-      const fallback = response.models.find(option => option.id === response.defaultModel);
+      const saved = name === "codex" && !catalog ? savedSettings() : { model: selected, effort: selectedEffort };
       catalog = response;
-      const saved = name === "codex" ? savedSettings() : { model: selected, effort: selectedEffort };
-      model.replaceChildren(
-        new Option(fallback ? `Default (${fallback.label})` : "CLI default", ""),
-        ...catalog.models.filter(o => name !== "claude" || o.id !== "default")
-          .map(o => new Option(o.label, o.id)),
-      );
-      const hasSaved = catalog.models.some(o => o.id === saved.model);
-      model.value = hasSaved ? saved.model : "";
-      renderEffort(!saved.model || hasSaved ? saved.effort : "");
+      showCatalog(saved);
       status.hidden = true;
     } catch {
       if (requestId !== revision) return;

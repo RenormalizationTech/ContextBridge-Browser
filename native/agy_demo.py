@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 
-from common import SessionError, chat_preferences, question_input
+from common import CONTEXT_CAPABILITIES, SessionError, chat_preferences, question_input
 from copilot_output import BrowserOutput
 from runtime import chat_environment, chat_root
 sys.path.insert(0,str(Path(__file__).resolve().parent/'experimental'))
@@ -181,7 +181,7 @@ def _run(first, read, send, executable, disconnected, provider, label, protocol,
     else:
         if first != {'type':'select_provider','provider':provider}:
             send(type='error',message='Invalid provider selection.');return
-        send(type='provider_selected',provider=provider,attachment='utf8-text-v1',
+        send(type='provider_selected',provider=provider,**CONTEXT_CAPABILITIES,
              protocol=protocol,consent=consent_key)
         try:consent=read()
         except (OSError,ValueError,SessionError):consent=None

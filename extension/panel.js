@@ -1,7 +1,8 @@
+import { TabChats } from "./tab-chats.js";
 import { formatReply } from "./reply.js";
 import { colabMessage, colabOperation, isColabNotebook, isColabSite } from "./colab.js";
 import { readAttachment, readProjectAttachment, TEXT_EXTENSIONS, fitsNativeMessage, requireAttachmentSupport } from "./attachment.js";
-import { loadModels, resetModels, pendingModels, refreshModelEfforts, setSettingsBusy, turnSettings } from "./models.js";
+import { loadModels, modelSnapshot, restoreModels, resetModels, pendingModels, refreshModelEfforts, setSettingsBusy, turnSettings } from "./models.js";
 import { providerError } from "./provider-errors.js";
 import { fieldOperation, editRequest, parseEdit } from "./field.js";
 import { mailHosts, prepareReply, replyPayload, replyRequest } from "./mail-context.js";
@@ -16,6 +17,8 @@ const replyThread = document.querySelector("#reply-thread");
 const replyClear = document.querySelector("#reply-clear");
 const replySummary = document.querySelector("#reply-summary");
 const replyMessages = document.querySelector("#reply-messages");
+const includeSource = document.querySelector("#include-source");
+const referencePreview = document.querySelector("#reference-preview");
 const fieldCapture = document.querySelector("#field-capture");
 const fieldClear = document.querySelector("#field-clear");
 const suggestEdit = document.querySelector("#suggest-edit");
@@ -59,6 +62,8 @@ const send = document.querySelector("#send");
 const cancel = document.querySelector("#cancel");
 const reset = document.querySelector("#reset");
 const provider = document.querySelector("#provider");
+let preferredProvider = provider.value;
+const maxExchanges = 20;
 const contextSource = document.querySelector("#context-source");
 const contextText = document.querySelector("#context-text");
 const contextExpand = document.querySelector("#context-expand");
@@ -95,6 +100,21 @@ const allWebsites = ["http://*/*", "https://*/*"];
 let port;
 let editConnection;
 const connectionCapabilities = new WeakMap();
+const sharedSource = new WeakMap();
+
+function canIncludeSource(target) {
+  return target?.overleaf && !target.siteContext && target.overleaf.length <= 120000 &&
+    target.text.length > 0 && target.text.length <= 24000 && target.text.length < target.overleaf.length &&
+    target.overleaf.anchor !== target.overleaf.head;
+}
+
+function largeSource(target) {
+  return Boolean(target?.overleaf && !target.siteContext && (target.reference ? target.overleaf.length : target.text.length) > 24000);
+}
+
+function reuseSource(target) {
+  return (largeSource(target) || target?.reference) && port && sharedSource.get(target) === port;
+}
 const confirmedProviders = new WeakMap();
 let scope;
 let reply;
@@ -119,6 +139,22 @@ let formProposal;
 let applying = false;
 let siteApproval;
 let siteObservation;
+let activeId;
+let containsRichDraft = false;
+const sessionNote = document.querySelector("#session-note");
+const chats = new TabChats(connection => {
+  if (port !== connection) return;
+  port = undefined;
+  updateSessionNote();
+  renderFieldControls();
+});
+
+function updateSessionNote() {
+  sessionNote.hidden = !scope || Boolean(port && !scope.trimmed);
+  sessionNote.textContent = sessionNote.hidden ? "" : port ?
+    "Earlier messages are hidden. The agent may still remember them." :
+    "Session closed. Your next question starts a fresh chat.";
+}
 
 const siteProfiles = {
   colab: {
@@ -281,7 +317,28 @@ function renderFieldControls() {
   const keys = "Enter Meta+Enter Control+Enter";
   send.ariaKeyShortcuts = editingDraft ? null : keys;
   suggestEdit.ariaKeyShortcuts = editingDraft ? keys : null;
-  send.textContent = editingDraft ? "Send to chat" : "Send";
+  const eligible = canIncludeSource(field) && !proposal && !siteApproval;
+  document.querySelector("#reference-option").hidden = !eligible;
+  includeSource.disabled = busy || !eligible;
+  includeSource.checked = Boolean(field?.reference);
+  if (eligible) document.querySelector("#reference-label").textContent =
+    `Include full file as context (${field.overleaf.length.toLocaleString("en-US")} characters)`;
+  referencePreview.hidden = !includeSource.checked;
+  if (!includeSource.checked) {
+    referencePreview.open = false;
+    document.querySelector("#reference-text").textContent = "";
+  }
+  const large = largeSource(field);
+  const reuse = reuseSource(field);
+  const notice = document.querySelector("#source-notice");
+  notice.hidden = !large && !field?.reference;
+  notice.textContent = field?.reference ?
+    (reuse ? "Ask uses the shared file. Suggest edit sends it again." :
+      "Sends the full file including comments. Only the selection can be replaced." + (large ? " May use more tokens." : "")) :
+    reuse ? "Using the source already shared in this chat. Capture again to resend." :
+    "Large source may increase token usage and response time.";
+  send.dataset.large = String(large && !reuse);
+  send.textContent = editingDraft ? "Send to chat" : large && !reuse ? "Send large source" : "Send";
   question.placeholder = editingDraft ? "How should the draft change?" : "What would you like to know?";
   fileControls.hidden = batch || Boolean(proposal) || Boolean(siteApproval);
   questionLabel.textContent = editingDraft ? "Describe an edit or ask a question" :
@@ -318,7 +375,7 @@ async function formScript(action, target, approvals = null) {
 
 async function overleafScript(target, action = "read", replacement) {
   if (!isOverleafProject(target.url) ||
-      (!["read", "diagnostics"].includes(action) && !target.overleafEdit) ||
+      (!["read", "reference", "diagnostics"].includes(action) && !target.overleafEdit) ||
       (!["read", "capture"].includes(action) && !target.documentId)) {
     throw new Error("This Overleaf editor is unavailable.");
   }
@@ -326,7 +383,8 @@ async function overleafScript(target, action = "read", replacement) {
     target: { tabId: target.tabId, ...(target.documentId ? { documentIds: [target.documentId] } : {}) },
     world: "MAIN",
     func: overleafEditorOperation,
-    args: action === "read" ? [target.url] : [target.url, action, target.token, replacement ?? null],
+    args: action === "read" ? [target.url] :
+      [target.url, action, target.overleafEdit ? target.token : null, replacement ?? null],
   });
   return result;
 }
@@ -406,9 +464,13 @@ async function verifyField(target) {
         result.anchor === target.colabSnapshot.anchor && result.head === target.colabSnapshot.head &&
         result.text === target.colabSnapshot.text;
     } else if (target.overleaf) {
-      const { documentId, result } = await overleafScript(target, target.overleafEdit ? "verify" : "read");
+      const action = target.overleafEdit ? "verify" : target.reference ? "reference" : "read";
+      const { documentId, result } = await overleafScript(target, action);
       valid = documentId === target.documentId &&
         (target.overleafEdit ? result?.ok === true : sameOverleafSnapshot(target.overleaf, result));
+      if (valid && action === "reference") {
+        valid = result.before === target.reference.before && result.after === target.reference.after;
+      }
       const tab = await activeTab();
       valid &&= tab?.id === target.tabId && tab.url === target.url;
     } else {
@@ -448,6 +510,38 @@ async function boundSiteResult(target, action) {
   return result;
 }
 
+includeSource.addEventListener("change", async () => {
+  const target = field;
+  if (busy || !canIncludeSource(target) || proposal || siteApproval) return;
+  sharedSource.delete(target);
+  if (!includeSource.checked) {
+    delete target.reference;
+    renderFieldControls();
+    return;
+  }
+  const attempt = generation;
+  renderBusy(true, false);
+  try {
+    const result = await boundSiteResult(target, "reference");
+    if (attempt !== generation) return;
+    if (!sameOverleafSnapshot(target.overleaf, result) ||
+        typeof result.before !== "string" || typeof result.after !== "string" ||
+        result.before.length !== Math.min(result.anchor, result.head) ||
+        result.before.length + result.text.length + result.after.length !== result.length) {
+      throw new Error(overleafCaptureMessage("stale"));
+    }
+    target.reference = { before: result.before, after: result.after };
+    document.querySelector("#reference-text").textContent = result.before + result.text + result.after;
+  } catch (error) {
+    if (attempt === generation) {
+      clearField();
+      status.textContent = error.message;
+    }
+  } finally {
+    if (attempt === generation) renderBusy(false);
+  }
+});
+
 siteContext.addEventListener("click", async () => {
   const target = field;
   const site = siteProfile(target);
@@ -458,6 +552,7 @@ siteContext.addEventListener("click", async () => {
     const result = await boundSiteResult(target, site.contextAction);
     if (attempt !== generation) return;
     if (result.issue) throw new Error(site.message(result.issue));
+    delete target.reference;
     target.siteContext = result;
     target.page = { ...target.page, title: site.title, text: result.text };
     showContext(site.title, result.text);
@@ -623,7 +718,8 @@ fieldCapture.addEventListener("click", async () => {
     field = colab ? { ...captured, colabSnapshot: result, text: result.text, multiline: true, page } :
       overleaf ? { ...target, documentId, overleaf: result, label, text: result.text, multiline: true, page } :
       { ...captured, ...result, page };
-    showContext(label ? `${label} · ${title}` : title, result.text);
+    const source = label ? `${label} · ${title}` : title;
+    showContext(overleaf ? `${source} · ${result.text.length.toLocaleString("en-US")} characters` : source, result.text);
     if (!result.text) contextText.dataset.emptyField = "";
     if (scope && (field.rich || scope.rich)) disconnectChat();
   } catch (error) {
@@ -1025,6 +1121,7 @@ function renderBusy(active, canCancel = active) {
   fileRemove.disabled = active;
   projectChoose.disabled = projectFile.disabled = projectClear.disabled = active;
   renderProject();
+  updateSessionNote();
   renderFieldControls();
 }
 
@@ -1042,12 +1139,20 @@ async function checkProviderInstallation() {
   }
 }
 
+function selectProvider(name, models) {
+  provider.value = name;
+  if (models) restoreModels(name, models);
+  else resetModels(name);
+  modelsReady = models?.catalog ? Promise.resolve() : undefined;
+  renderProvider();
+}
+
 provider.addEventListener("change", () => {
+  chats.drop(activeId);
   project = undefined;
   modelSettings.open = false;
-  resetModels(provider.value);
-  modelsReady = undefined;
-  renderProvider();
+  preferredProvider = provider.value;
+  selectProvider(preferredProvider);
   newChat();
   void checkProviderInstallation();
 });
@@ -1065,12 +1170,14 @@ function resetTurnContext(preserveAttachment = false, preserveField = false) {
 function disconnectChat() {
   const previous = port;
   port = scope = reply = undefined;
-  previous?.disconnect();
+  chats.close(previous);
+  updateSessionNote();
 }
 
 function newChat(message = "", preserveAttachment = false, preserveField = false) {
   resetTurnContext(preserveAttachment, preserveField);
   disconnectChat();
+  containsRichDraft = false;
   transcript.replaceChildren();
   status.textContent = message;
   renderBusy(false);
@@ -1092,6 +1199,11 @@ function appendMessage(role, content, context) {
     const source = document.createElement("small");
     source.textContent = context;
     article.append(source);
+  }
+  // Make room for the next question and answer as a pair.
+  if (role === "You" && transcript.children.length >= 2 * maxExchanges) {
+    transcript.replaceChildren(...Array.from(transcript.children).slice(2));
+    scope.trimmed = true;
   }
   transcript.append(article);
   transcript.scrollTop = transcript.scrollHeight;
@@ -1280,6 +1392,8 @@ async function refreshPreview(loading = false) {
       chrome.permissions.getAll().catch(() => undefined),
     ]);
     if (version !== previewVersion) return;
+    if (activeId !== undefined && tab && activeId !== tab.id) return;
+    activeId = tab?.id;
     pageTab = tab;
     grantedOrigins = grants && (grants.origins ?? [])
       .filter(pattern => /^(https?|\*):\/\//.test(pattern) || pattern === "<all_urls>").sort();
@@ -1289,6 +1403,7 @@ async function refreshPreview(loading = false) {
       return;
     }
     if (tab?.id == null || !tab.url) {
+      chats.drop(activeId);
       accessMode.textContent = "No access";
       if (!fieldOnly) showContext("Page context", tabHint);
       return;
@@ -1304,6 +1419,7 @@ async function refreshPreview(loading = false) {
     if (!injection?.documentId || injection.result !== tab.url) throw new Error(restrictedPage);
     const connection = chrome.tabs.connect(tab.id, { name: previewChannel, documentId: injection.documentId });
     preview = connection;
+    restoreChat(tab);
     if (!url.hostname.includes("*")) rememberPattern = `${url.protocol}//${url.hostname}/*`;
     renderSiteAccess();
     connection.onMessage.addListener(({ selection, title, blocked }) => {
@@ -1319,7 +1435,10 @@ async function refreshPreview(loading = false) {
       if (preview === connection) clearPreview(restrictedPage);
     });
   } catch {
-    if (version === previewVersion) clearPreview(restrictedPage);
+    if (version === previewVersion) {
+      chats.drop(activeId);
+      clearPreview(restrictedPage);
+    }
   }
 }
 
@@ -1357,11 +1476,12 @@ function currentConnection(isolated) {
 }
 
 function connect(providerName, isolated) {
+  chats.reserve(Number(Boolean(port)) + Number(Boolean(editConnection)));
   const connection = chrome.runtime.connectNative(host);
   connection.onMessage.addListener(async (message) => {
     if (currentConnection(isolated) !== connection) return;
     if (message.type === "capabilities" && message.attachment === attachmentProtocol) {
-      connectionCapabilities.set(connection, true);
+      connectionCapabilities.set(connection, message);
     } else if (message.type === "delta" && (isolated ? editTurn : reply) && !cancel.disabled) {
       const follow = nearTranscriptEnd();
       if (isolated) {
@@ -1438,22 +1558,27 @@ function connect(providerName, isolated) {
         const follow = nearTranscriptEnd();
         if (reply && !reply.textContent) reply.textContent = status.textContent;
         else if (reply && completed) formatReply(reply);
+        if (reply && completed && (largeSource(field) || field?.reference)) sharedSource.set(field, connection);
         if (reply && completed && field) setContextCollapsed(true);
         if (reply && follow) transcript.scrollTop = transcript.scrollHeight;
+        if (reply) chats.idle(connection);
         reply = undefined;
       }
       renderBusy(false);
       if (!isolated && (message.type === "error" || (providerName === "claude" && message.status === "interrupted"))) {
         port = undefined;
-        connection.disconnect();
+        chats.close(connection);
+        updateSessionNote();
       }
     }
   });
   connection.onDisconnect.addListener(() => {
     const error = chrome.runtime.lastError;
+    chats.disconnected(connection);
     if (currentConnection(isolated) !== connection) return;
     if (isolated) editConnection = undefined;
     else port = undefined;
+    updateSessionNote();
     if (!isolated && editConnection) return;
     const wasEditing = isolated && Boolean(editTurn);
     if (wasEditing) {
@@ -1499,6 +1624,7 @@ async function negotiateProvider(connection, name, verifyCurrent, checkConnectio
       throw new Error();
     }
 
+    connectionCapabilities.set(connection, selected);
     // The user submitted this Ask. Grant consent only on its negotiated port.
     await verifyCurrent(connection);
     checkConnection(connection);
@@ -1514,7 +1640,6 @@ async function negotiateProvider(connection, name, verifyCurrent, checkConnectio
 
   await verifyCurrent(connection);
   confirmedProviders.set(connection, name);
-  connectionCapabilities.set(connection, true);
 }
 
 function negotiateAttachment(connection) {
@@ -1526,6 +1651,9 @@ async function submitTurn(intent = "ask") {
   const batch = intent === "form";
   const isolated = intent !== "ask";
   const selectedField = field;
+  const reference = selectedField?.reference;
+  const large = largeSource(selectedField);
+  const reuse = !isolated && reuseSource(selectedField);
   const preview = selectedField?.replyPreview;
   if (selectedField?.replySent || (preview && (intent !== "edit" || attachment))) return;
   const prepared = batch ? formPrepared : undefined;
@@ -1534,6 +1662,10 @@ async function submitTurn(intent = "ask") {
   const draft = question.value;
   const prompt = batch ? "Match supplied facts to the captured form" : draft.trim().toWellFormed();
   if (busy || !prompt || proposal || siteApproval || formProposal) return;
+  if (chats.parked.has(activeId)) {
+    status.textContent = "Wait for the tab preview before sending.";
+    return;
+  }
   if (intent === "edit" && !canSuggest(selectedField)) return;
   if (fieldOnly && !selectedField) {
     status.textContent = "Capture a supported field before sending.";
@@ -1545,6 +1677,7 @@ async function submitTurn(intent = "ask") {
   let selectedVersion = attachmentVersion;
   let attempt = generation;
   let newConnection;
+  if (!isolated && port) chats.stopTimer(port);
   renderBusy(true, false);
   status.textContent = "Preparing your question…";
   try {
@@ -1553,6 +1686,8 @@ async function submitTurn(intent = "ask") {
     if (attempt !== generation) return;
     const tab = await activeTab();
     const pageURL = tab?.url;
+    if (attempt !== generation) return;
+    if (chats.parked.has(tab?.id)) throw new Error("Wait for the tab preview before sending.");
     const settings = turnSettings();
     if (selectedField) await verifyField(selectedField);
     const { tabId, page: capturedPage } = selectedField ?? await capture(tab);
@@ -1565,7 +1700,7 @@ async function submitTurn(intent = "ask") {
       newChat("The page changed. Choose the project folder again to use project context.");
       return;
     }
-    if (!isolated && scope && (scope.tabId !== tabId || scope.origin !== page.origin)) {
+    if (!isolated && scope && (scope.tabId !== tabId || scope.key !== chatKey(pageURL))) {
       if (selectedAttachment) {
         newChat("The page changed. Select the file again and resend.");
         return;
@@ -1581,6 +1716,16 @@ async function submitTurn(intent = "ask") {
       attempt = generation;
       renderBusy(true, false);
     }
+    if (reuse && !reuseSource(selectedField)) {
+      throw new Error("The session ended. Send again to share the full source with a new session.");
+    }
+    if (reference) {
+      page = reuse ? { ...page, title: "Overleaf selection · use the previously shared file" } :
+        { ...page, ...reference, overleaf: true, title: "Overleaf selection (text) with read-only context (before and after)" };
+    } else if (large) {
+      page = reuse ? { ...page, text: "Refer to the unchanged Overleaf source previously shared in this chat." } :
+        { ...page, overleaf: true };
+    }
     let instruction = prompt;
     if (batch) instruction = formMatchPrompt;
     else if (preview) instruction = replyRequest(prompt);
@@ -1588,7 +1733,10 @@ async function submitTurn(intent = "ask") {
     const request = { type: "ask", question: instruction,
       page, ...(selectedProvider === "codex" ? settings : {}),
       ...(selectedAttachment ? { attachment: selectedAttachment } : {}) };
-    if (!fitsNativeMessage(request)) throw new Error("The message is too large to send. Reduce the question or page selection.");
+    if (!fitsNativeMessage(request)) {
+      throw new Error(reference ? "The message is too large. Uncheck full file context or remove attachments." :
+        "The message is too large to send. Reduce the question or page selection.");
+    }
 
     function checkConnection(connection) {
       if (attempt !== generation) throw new Error("The chat changed. Send again.");
@@ -1609,7 +1757,7 @@ async function submitTurn(intent = "ask") {
       else port = newConnection;
       if (selectedProvider !== "codex") {
         await negotiateProvider(newConnection, selectedProvider, verifyCurrent, checkConnection, settings);
-      } else if (selectedAttachment) {
+      } else if (selectedAttachment || large || reference) {
         await negotiateAttachment(newConnection);
         await verifyCurrent(newConnection);
       }
@@ -1618,6 +1766,12 @@ async function submitTurn(intent = "ask") {
     checkConnection(connection);
     if (selectedProvider !== "codex" && confirmedProviders.get(connection) !== selectedProvider) {
       throw new Error(`The helper did not confirm Ask support for ${providerLabel(selectedProvider)}.`);
+    }
+    if (reference && connectionCapabilities.get(connection)?.overleafReference !== true) {
+      throw new Error("Update the helper and start a new chat to include the full file as context.");
+    }
+    if (large && connectionCapabilities.get(connection)?.overleafLarge !== true) {
+      throw new Error("Update the ContextBridge helper and start a new chat to send large Overleaf sources.");
     }
     if (selectedAttachment && !connectionCapabilities.get(connection)) {
       throw new Error("This chat helper does not confirm attachment support. Start a new chat to attach a file.");
@@ -1633,7 +1787,9 @@ async function submitTurn(intent = "ask") {
       selectedField.replyPreview = undefined;
     }
     if (!isolated) {
-      scope = { tabId, origin: page.origin, rich: Boolean(selectedField?.rich) };
+      chats.limit(1);
+      containsRichDraft ||= Boolean(selectedField?.rich);
+      scope = { tabId, origin: page.origin, key: chatKey(pageURL), rich: Boolean(selectedField?.rich) };
       appendMessage("You", prompt, `${page.source === "field" ? page.title : (page.source === "selection" ? "Selection" : "Page text") + " · " + (page.title || page.origin)}${selectedAttachment ? ` · File: ${selectedLabel}` : ""}`);
       reply = appendMessage(providerLabel(selectedProvider), "");
     }
@@ -1649,6 +1805,7 @@ async function submitTurn(intent = "ask") {
       newConnection.disconnect();
     }
     if (isolated) editTurn = undefined;
+    else if (port) chats.idle(port);
     if (selectedField && error.message.includes("Capture it again")) clearField();
     status.textContent = error.message;
     renderBusy(false);
@@ -1687,39 +1844,117 @@ cancel.addEventListener("click", () => {
 });
 reset.addEventListener("click", () => {
   if (applying) return;
+  chats.drop(activeId);
   newChat();
   question.focus();
 });
 
+// Same-origin navigation normally keeps Ask. Mail thread routes and research
+// projects need narrower boundaries, including Gmail's fragment-based routes.
+function chatKey(url) {
+  const page = website(url);
+  if (!page) return null;
+  if (mailHosts.includes(page.hostname)) return page.href;
+  if (isColabSite(url) || isOverleafProject(url)) return page.origin + page.pathname;
+  return page.origin;
+}
+
+function parkChat() {
+  if (!scope || containsRichDraft || project) return;
+  transcript.querySelector("dialog[open]")?.close();
+  if (reply) {
+    // No background generation. Keep partial text but never reuse this connection.
+    reply.append("\n[Stopped on tab switch]");
+    const previous = port;
+    port = undefined;
+    chats.close(previous);
+  }
+  chats.park({
+    scope, port, provider: provider.value, models: modelSnapshot(), fieldOnly,
+    messages: Array.from(transcript.children), scrollTop: transcript.scrollTop,
+  });
+  scope = port = reply = undefined;
+}
+
+// Called only after a successful, current preview injection in the destination.
+function restoreChat(tab) {
+  // A user action during the asynchronous preview must win over restoration.
+  if (busy || scope || fieldOnly || project || attachment || editConnection) {
+    chats.drop(tab.id);
+    return;
+  }
+  const saved = chats.take(tab.id, chatKey(tab.url));
+  if (!saved) return;
+  selectProvider(saved.provider, saved.models);
+  scope = saved.scope;
+  port = saved.port;
+  fieldOnly = saved.fieldOnly;
+  if (fieldOnly) showContext("Field context", "Capture a supported field to continue.");
+  transcript.replaceChildren(...saved.messages);
+  status.textContent = port ? "Restored · " + providerLabel(saved.provider) : "";
+  renderBusy(false);
+  transcript.scrollTop = saved.scrollTop;
+}
+
 function activeTabChanged(tabId) {
-  const leftProject = project && tabId !== project.tabId;
-  if (leftProject) project = undefined;
-  if (fieldOnly) newChat("The active tab changed. Capture a field to continue.");
-  else if (leftProject || (scope ? tabId !== scope.tabId : busy)) newChat();
-  else clearAttachment();
+  if (activeId !== tabId) {
+    const hadField = fieldOnly;
+    parkChat();
+    if (provider.value !== preferredProvider) selectProvider(preferredProvider);
+    project = undefined;
+    question.value = "";
+    modelSettings.open = false;
+    fieldOnly = false;
+    activeId = tabId;
+    newChat(hadField ? "The active tab changed. Capture a field to continue." : "");
+  }
   void refreshPreview();
 }
 
 chrome.tabs.onActivated.addListener(async ({ windowId, tabId }) => {
   if (windowId === await panelWindow) activeTabChanged(tabId);
 });
+
+function forgetTab(tabId) {
+  chats.drop(tabId);
+  if (activeId !== tabId) return;
+  activeId = undefined;
+  project = undefined;
+  question.value = "";
+  fieldOnly = false;
+  newChat();
+  clearPreview(tabHint);
+}
+
+chrome.tabs.onRemoved.addListener(forgetTab);
+chrome.tabs.onDetached.addListener(forgetTab);
 chrome.tabs.onReplaced.addListener((tabId, previousId) => {
-  if (pageTab?.id === previousId) activeTabChanged(tabId);
+  const current = activeId === previousId;
+  forgetTab(previousId);
+  if (current) activeTabChanged(tabId);
 });
 chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
   if ((!change.url && !change.status) || tab.windowId !== await panelWindow) return;
   const url = change.url || tab.url;
   // The new URL may be hidden after activeTab is revoked. Wait for a
   // completed navigation before treating a missing URL as a scope change.
-  if (project?.tabId === tabId && (url || change.status === "complete") &&
+  const saved = chats.parked.get(tabId);
+  const checkScope = Boolean(url) || change.status === "complete";
+  const navigating = change.url || change.status === "loading";
+  if (saved && ((navigating && saved.fieldOnly) || (checkScope && saved.scope.key !== chatKey(url)))) {
+    chats.drop(tabId);
+  }
+  if (project?.tabId === tabId && checkScope &&
       originOf(url) !== project.origin) {
     project = undefined;
     newChat();
-  } else if (scope?.tabId === tabId && (url || change.status === "complete") &&
-      originOf(url) !== scope.origin) newChat();
-  if (!tab.active) return;
+  } else if (scope?.tabId === tabId && checkScope && chatKey(url) !== scope.key) {
+    question.value = "";
+    newChat();
+  }
+  if (!tab.active || (activeId !== undefined && tabId !== activeId)) return;
   // Navigation can revoke activeTab before the new URL becomes visible.
-  if (change.url || change.status === "loading") {
+  if (navigating) {
     if (fieldOnly || scope?.rich) newChat("The page changed. Capture a field to continue.");
     clearAttachment();
   }
@@ -1745,7 +1980,10 @@ chrome.permissions.onRemoved.addListener(({ origins }) => {
     const url = website(value);
     return url && origins.some(pattern => matchesWebsite(pattern, url));
   }
-  const affected = [pageTab?.url, field?.url, project?.origin, scope?.origin].some(revoked);
+  for (const [id, chat] of chats.parked) {
+    if (revoked(chat.scope.origin)) chats.drop(id);
+  }
+  const affected = [pageTab?.id === activeId && pageTab?.url, field?.url, project?.origin, scope?.origin].some(revoked);
   if (affected || (busy && !pageTab?.url)) {
     if (revoked(project?.origin)) project = undefined;
     newChat("Site access changed. Capture the current page again.");

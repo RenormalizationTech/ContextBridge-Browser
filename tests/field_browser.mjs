@@ -89,7 +89,7 @@ else {
 }
 const command = live
   ? [python, '-B', resolve(runtime, 'host.py'), '--extension-id', id, ...(liveClaude ? ['--claude', liveClaude] : [])]
-  : [python, '-B', fakeHost, log, ...(providerRun ? ['--providers'] : [])];
+  : [python, '-B', fakeHost, log, ...(providerRun ? ['--providers'] : []), ...(values.access ? ['--access'] : [])];
 const redirect = live ? ' 2>/dev/null' : ' 2>>' + quote(diagnostic);
 await writeFile(launcher, '#!/bin/sh\nexec ' + command.map(quote).join(' ') + ' "$@"' + redirect + '\n', {mode: 0o700});
 await writeFile(resolve(manifestDir, host + '.json'), JSON.stringify({
@@ -290,7 +290,74 @@ try {
     await wait(async () => await text('#context-text') === 'Approved tab', 'restore approved site');
     await call('Target.activateTarget', {targetId});
     await wait(async () => await text('#context-text') === originalTitle, 'restore toolbar grant');
-    console.log(`${product}: automatic site access and per-tab toolbar grants passed.`);
+
+    // Use the same origin for both conversations so origin-only caching fails.
+    const transcript = () => ui(`Array.from(document.querySelectorAll('#transcript article'), article =>
+      article.dataset.role === 'You' ? article.querySelector('p').textContent : article.textContent)`);
+    const checkChat = async questions => {
+      const turns = await transcript();
+      assert.equal(turns.length, questions.length * 2);
+      questions.forEach((question, index) => {
+        assert.equal(turns[index * 2], question);
+        assert.ok(turns[index * 2 + 1].includes('Previous question: ' + (questions[index - 1] ?? 'none')));
+      });
+    };
+    const activateChat = async (target, title, questions) => {
+      await call('Target.activateTarget', {targetId: target.targetId});
+      await wait(async () => await text('#context-text') === title, 'preview for ' + title);
+      await checkChat(questions);
+    };
+    const ask = async (question, title, turn) => {
+      await submit(question);
+      await wait(async () => {
+        const turns = await transcript();
+        return turns.length === turn * 2 && turns.at(-1).includes('Previous question:') &&
+          await ui('!document.querySelector("#send").disabled');
+      }, 'completed Ask ' + question);
+      const request = (await logs()).at(-1);
+      assert.equal(request.question, question);
+      assert.equal(request.page.title, title);
+      assert.equal(request.turn, turn);
+      assert.ok(Number.isInteger(request.connection));
+      return request.connection;
+    };
+    const local = url.replace('127.0.0.1', 'localhost');
+    await activateChat(approved, 'Approved tab', []);
+    const helperA = await ask('Alpha', 'Approved tab', 1);
+    const other = await call('Target.createTarget', {url: local + '?other', background: true});
+    const otherSession = await attach(other.targetId);
+    await wait(() => evaluate(otherSession, '!!document.querySelector("#field")'), 'second approved page');
+    await evaluate(otherSession, 'document.title = "Other tab"');
+    await activateChat(other, 'Other tab', []);
+    const helperB = await ask('Bravo', 'Other tab', 1);
+    assert.notEqual(helperA, helperB);
+    await activateChat(approved, 'Approved tab', ['Alpha']);
+    assert.equal(await ask('Alpha follow-up', 'Approved tab', 2), helperA);
+    await checkChat(['Alpha', 'Alpha follow-up']);
+    await click('#reset');
+    await checkChat([]);
+    const fresh = await ask('Fresh start', 'Approved tab', 1);
+    assert.notEqual(fresh, helperA);
+    await checkChat(['Fresh start']);
+    await activateChat(other, 'Other tab', ['Bravo']);
+    assert.equal(await ask('Bravo follow-up', 'Other tab', 2), helperB);
+    await checkChat(['Bravo', 'Bravo follow-up']);
+
+    // A cross-origin navigation must retire even a parked conversation.
+    await call('Page.navigate', {url: url + '?away'}, approvedSession);
+    await wait(async () => (await call('Target.getTargetInfo', {targetId: approved.targetId})).targetInfo.url === url + '?away',
+      'parked tab navigation');
+    await wait(() => evaluate(approvedSession, 'document.readyState === "complete"'), 'parked page load');
+    await call('Target.activateTarget', {targetId: approved.targetId});
+    await wait(async () => !await shown('#remember-site') && !(await transcript()).length,
+      'discard navigated conversation');
+    await call('Page.navigate', {url: local + '?returned'}, approvedSession);
+    await wait(async () => await text('#context-text') === originalTitle, 'returned site preview');
+    await checkChat([]);
+    assert.notEqual(await ask('After navigation', originalTitle, 1), fresh);
+    await checkChat(['After navigation']);
+    await activateChat(other, 'Other tab', ['Bravo', 'Bravo follow-up']);
+    console.log(`${product}: site access, per-tab Ask continuity, reset and navigation passed.`);
   } else if (values.mail) {
     await verifyMail(mailUI);
   } else if (providerRun) {

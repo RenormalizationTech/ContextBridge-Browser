@@ -47,13 +47,22 @@
   </header>
   <main id="transcript" aria-label="Conversation"></main>
   <form id="composer">
+    <p id="session-note" class="note" role="status" hidden></p>
     <p id="status" role="status"></p>
+    <p id="source-notice" class="note" role="status" hidden></p>
     <div id="context">
       <strong id="context-source">Page context</strong>
       <button id="context-expand" type="button" aria-controls="context-text" aria-expanded="true" hidden>Hide captured text</button>
       <button id="access-link" type="button" title="Site access" aria-controls="site-access" aria-expanded="false"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 10h12v10H6zM8 10V7a4 4 0 0 1 8 0v3"/></svg><span id="access-label">Checking access</span></button>
       <span id="context-text" role="status" aria-atomic="true">Checking the current tab…</span>
       <span id="local-access" hidden>Antigravity’s tools may read local files.</span>
+    </div>
+    <div id="reference-option" class="note" hidden>
+      <label><input type="checkbox" id="include-source"> <span id="reference-label"></span></label>
+      <details id="reference-preview" hidden>
+        <summary>Preview full source including comments</summary>
+        <pre id="reference-text"></pre>
+      </details>
     </div>
     <div class="project-actions">
       <button id="field-clear" type="button" hidden>Back to page</button>

@@ -26,15 +26,35 @@ class ClaudeHostTests(unittest.TestCase):
         except subprocess.TimeoutExpired:self.p.kill();self.p.wait(timeout=2);self.fail('host did not stop')
         self.p.stdout.close()
     def send(self,m):
-        data=json.dumps(m).encode();self.p.stdin.write(struct.pack('=I',len(data))+data)
+        data = json.dumps(m, ensure_ascii=False).encode()
+        self.p.stdin.write(struct.pack('=I', len(data)) + data)
     def receive(self):
         self.assertTrue(select.select([self.p.stdout],[],[],5)[0]);return read_message(self.p.stdout)
     def select(self):
-        self.send({'type':'select_provider','provider':'claude'});self.assertEqual(self.receive()['consent'],'claude-cli-v2')
+        self.send({'type':'select_provider','provider':'claude'})
+        selected = self.receive()
+        self.assertEqual(selected['consent'], 'claude-cli-v2')
+        self.assertIs(selected['overleafLarge'], True)
+        self.assertIs(selected['overleafReference'], True)
         self.send({'type':'consent','provider':'claude','grant':True});self.assertTrue(self.receive()['granted'])
     def ask(self,q):
         self.send({'type':'ask','question':q,'page':{'source':'page','text':'synthetic','title':'fixture','origin':'https://example.invalid'},
                    'attachment':{'name':'fixture.txt','text':'synthetic'}})
+
+    def test_overleaf_encoded_limit_preserves_session(self):
+        self.select()
+        # Fits the browser frame but expands past the provider limit after JSON escaping.
+        page = dict(source='field', origin='https://overleaf.com', overleaf=True,
+                    title='main.tex', text='é' * 100000)
+        self.send(dict(type='ask', question='overflow', page=page))
+        failure = self.receive()
+        self.assertEqual(failure['status'], 'failed')
+        self.assertIn('limit', failure['message'])
+        page['text'] = 'x' * 120000
+        self.send(dict(type='ask', question='first', page=page))
+        self.assertEqual(self.receive()['text'], 'first')
+        self.assertEqual(self.receive()['status'], 'completed')
+
     def test_catalog_auth_failure(self):
         self.send({'type':'models','provider':'claude'})
         event = self.receive()

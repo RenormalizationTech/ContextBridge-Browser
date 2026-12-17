@@ -1,6 +1,6 @@
 # ContextBridge Browser roadmap
 
-**Current position.** The local prototype supports multi-provider Ask, [formatted replies and diagrams](README.md#reading-replies), reviewed field and email edits, and batch form filling. Supervised Edge checks cover Overleaf diagnostics and recompile, Colab text output and cell execution, and a local workshop form. The user confirmed completion of Outlook and live editor verification. Remaining work includes a supervised application portal, tab switching improvements and public distribution.
+**Current position.** Preparing v0.3.0 for release. The user verified per-tab conversations and the Overleaf workflow with full-file context. Next are the installation guide, workflow examples, GitHub Pages and a repository review before public release. Supervised application portal testing remains open.
 
 The product goal is to help users decide exactly what to share with an interactive website. **Capture field** and **Suggest edit** work across ordinary inputs, Overleaf TeX, Colab code, and supported rich editors. Rich editors offer **Copy suggestion** and, for supported writes, **Apply once**. The VS Code extension is the reference for CLI launch, sign-in, and chat behavior.
 
@@ -8,12 +8,18 @@ The product goal is to help users decide exactly what to share with an interacti
 
 1. **Read-only foundation (complete).** The Codex demo verifies current-tab capture, streaming, follow-ups and cancel. Explicit text attachments and the first project file picker build on that foundation.
 2. **Multi-provider Ask (complete).** Verify each installed CLI with its native sign-in in Chrome and Edge. Cover streaming, follow-ups, cancellation, model and effort selection, and explicit file context. Check that switching providers starts a fresh session and that a failed provider handshake prevents context transfer. [Verification status](#current-milestone-and-verification)
-3. **Overleaf.** Ask captures the active TeX file, its selection, or visible structured compiler diagnostics. Suggest edit supports reviewed replacements and a separately approved project recompile. The panel distinguishes fresh errors from a PDF whose compile status is unverified.
+3. **Overleaf.** Ask captures up to 120,000 UTF-16 units of explicit TeX source and reuses large captures on the same live connection. Ask and Suggest edit can optionally include the active file as read-only context for a selected passage. Selection edits remain bounded to 24,000 units. Visible structured diagnostics are captured separately. Suggest edit supports reviewed replacements and a separately approved project recompile. The panel distinguishes fresh errors from a PDF whose compile status is unverified.
 4. **Google Colab.** Ask captures the active code cell, its selection, or its visible plain-text output. Suggest edit supports reviewed replacements and a separately approved run of the captured cell. The panel reports output when execution and output freshness can be verified.
 5. **Online forms and job applications.** Reviewed batch filling is implemented for supported native HTML controls and exercised on a local workshop fixture. It previews questions and supplied facts, shows the source of each proposed value, and allows edits and omissions before Apply. Missing facts and validation failures are surfaced. Verify one real portal under supervision, including portal-specific fields, reviewed uploads, and recognized intermediate steps. The applicant completes attestations and submits the final application directly on the site.
-6. **Tab switching and chat continuity.** v0.2.0 covers optional website access, automatic page preview on authorized tabs, permission management and Chrome and Edge regression checks. Tab switches still start a fresh chat. v0.3.0 targets per-tab conversations and session restoration. v0.4.0 targets background generation and resource management.
+6. **Tab switching and chat continuity.** v0.2.0 covers optional website access, automatic page preview on authorized tabs, permission management and Chrome and Edge regression checks. v0.3.0 adds [bounded, in-memory conversations](README.md#conversations-by-tab) with Chrome and Edge fixture coverage for same-site isolation, follow-ups, reset and navigation. Persistent restoration and background generation are deferred.
 7. **Public distribution.** Package the helper and verify install, updates and each supported workflow in Chrome and Edge before public distribution.
 8. **Rich replies (complete).** The panel renders Markdown, code, tables, LaTeX and static SVG diagrams locally. Users can copy replies and download diagrams or code. External images remain links. Running simulations and retrieving local files from reply paths are outside scope.
+
+## v0.3.0 — Tab conversations and Overleaf
+
+- Return to an authorized tab to resume its [Ask conversation](README.md#conversations-by-tab). The panel keeps five chats in memory and up to three live connections. Switching tabs stops unfinished replies.
+- [Capture Overleaf source](README.md#overleaf-and-google-colab) up to 120,000 UTF-16 units. For a selection up to 24,000 units, optionally include the rest of the active file as context. Reviewed edits affect only the selection.
+- Reload the unpacked extension and start a new chat. If you installed a helper copy, rerun your registration command with `--install-helper-copy`. Direct registrations pick up the changes automatically. No new browser permissions are required.
 
 ## v0.2.2 — Redesigned chat and rich replies
 
@@ -21,13 +27,13 @@ The product goal is to help users decide exactly what to share with an interacti
 - Completed replies render Markdown, LaTeX, tables and highlighted code. Copy the original reply or individual code blocks.
 - Preview, expand and download basic SVG diagrams. Save code snippets directly from the reply. External images stay links, and the renderer never runs generated code.
 
-This update adds no browser permissions. Tab switches still start a fresh chat. See [diagrams and downloads](README.md#diagrams-and-downloads) for supported formats and limits.
+This update adds no browser permissions. In v0.2.2, tab switches start a fresh chat. See [diagrams and downloads](README.md#diagrams-and-downloads) for supported formats and limits.
 
 ## Current milestone and verification
 
-**v0.2.2 release checks.** All 132 JavaScript and 266 Python tests passed, including the opt-in macOS supervisor check run separately. The sandbox smoke test passed. A clean offline build reproduced the bundled renderer, fonts and licenses byte for byte.
+**v0.3.0 release checks.** All 142 JavaScript and 271 Python tests passed, including the opt-in macOS supervisor check. The sandbox smoke test passed. A clean offline build reproduced the bundled renderer, fonts and licenses byte for byte.
 
-**Local regression coverage.** `node tests/verify_browser.mjs` passed both site-access checks, all eight provider combinations and all four mail combinations in Chrome 159 and Edge 159. The disposable profiles use simulated providers and editors. Tests check selection, file context, follow-up continuity, model and effort routing, cancellation and recovery, provider changes, rejected handshakes and separate edit sessions. Shared Gmail and Outlook checks cover review, protected content, stale drafts and one-time application. [Browser test commands](README.md#site-access-provider-and-mail-verification)
+**Local regression coverage.** `node tests/verify_browser.mjs` passed both site-access checks, all eight provider combinations and all four mail combinations in Chrome 159 and Edge 159. The disposable profiles use simulated providers and editors. Tests check per-tab isolation and reset, selection, file context, follow-up continuity, model and effort routing, cancellation and recovery, provider changes, rejected handshakes and separate edit sessions. Shared Gmail and Outlook checks cover review, protected content, stale drafts and one-time application. [Browser test commands](README.md#site-access-provider-and-mail-verification)
 
 **v0.2.0 permission checks.** The browser fixture preapproves localhost and checks preview changes across authorized and unauthorized tabs. In separate disposable profiles for Chrome 159.0.8154.60 and Edge 159.0.4402.55, the native prompts passed denial, approval and revocation for one host and all websites. A fresh tab on a different test host required a toolbar click with only the first host remembered. The browser regression suite passed twice after waiting for page visibility before field selection.
 

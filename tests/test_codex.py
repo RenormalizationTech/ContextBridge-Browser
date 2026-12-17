@@ -112,6 +112,15 @@ class CodexSessionTest(unittest.TestCase):
         self.assertEqual(json.loads(request["params"]["input"][0]["text"])["page"]["text"], "Hello")
         self.respond(request, {"turn": {"id": "turn"}})
 
+    def test_large_overleaf_turn_preserves_text(self):
+        self.session.thread = "thread"
+        page = dict(source="field", overleaf=True, origin="https://www.overleaf.com",
+                    title="main.tex", text="💫" * 60000)
+        self.session.browser_message(dict(type="ask", question="Summarize", page=page))
+        request, = self.requests()
+        self.assertEqual(request["method"], "turn/start")
+        self.assertEqual(json.loads(request["params"]["input"][0]["text"])["page"]["text"], page["text"])
+
     def test_stream_followup_and_reject_server_requests(self):
         self.start_turn()
         self.session.rpc_message({"id": 99, "method": "tool/call"})
@@ -243,37 +252,23 @@ class CodexSessionTest(unittest.TestCase):
         bom = {"name": "bom.txt", "text": "\ufeffhello"}
         self.assertEqual(json.loads(question_input({**base, "attachment": bom}))["attachment"], bom)
 
-    def test_capability_roundtrip_without_starting_provider(self):
+    def test_capabilities_before_provider_startup(self):
         command = [sys.executable, "-B", str(Path(host.__file__)), "--codex", "/no/such/codex",
                    "--auth-file", "/no/such/auth", "--extension-id", "abc", "chrome-extension://abc/"]
-        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
-            payload = json.dumps({"type": "capabilities"}).encode()
-            process.stdin.write(struct.pack("=I", len(payload)) + payload)
-            process.stdin.flush()
-            self.assertEqual(read_message(process.stdout), {"type": "capabilities", "attachment": "utf8-text-v1"})
-            self.assertEqual(process.wait(timeout=5), 0)
-
-    def test_chat_hello_acknowledges_without_starting_provider(self):
-        command = [sys.executable, "-B", str(Path(host.__file__)), "--codex", "/no/such/codex",
-                   "--auth-file", "/no/such/auth", "--extension-id", "abc", "chrome-extension://abc/"]
-        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
-            payload = json.dumps({"type": "hello"}).encode()
-            process.stdin.write(struct.pack("=I", len(payload)) + payload)
-            process.stdin.flush()
-            self.assertEqual(read_message(process.stdout), {"type": "capabilities", "attachment": "utf8-text-v1"})
-            process.stdin.close()
-            self.assertEqual(process.wait(timeout=5), 0)
-
-    def test_attachment_free_chat_advertises_its_own_capabilities(self):
-        command = [sys.executable, "-B", str(Path(host.__file__)), "--codex", "/no/such/codex",
-                   "--auth-file", "/no/such/auth", "--extension-id", "abc", "chrome-extension://abc/"]
-        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
-            payload = json.dumps({"type": "ask"}).encode()
-            process.stdin.write(struct.pack("=I", len(payload)) + payload)
-            process.stdin.flush()
-            self.assertEqual(read_message(process.stdout), {"type": "capabilities", "attachment": "utf8-text-v1"})
-            self.assertEqual(read_message(process.stdout)["diagnostic"], "cli_not_found")
-            self.assertEqual(process.wait(timeout=5), 0)
+        expected = {"type": "capabilities", "attachment": "utf8-text-v1",
+                    "overleafLarge": True, "overleafReference": True}
+        for kind in ("capabilities", "hello", "ask"):
+            with self.subTest(kind=kind), subprocess.Popen(
+                    command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+                payload = json.dumps({"type": kind}).encode()
+                process.stdin.write(struct.pack("=I", len(payload)) + payload)
+                process.stdin.flush()
+                self.assertEqual(read_message(process.stdout), expected)
+                if kind == "hello":
+                    process.stdin.close()
+                elif kind == "ask":
+                    self.assertEqual(read_message(process.stdout)["diagnostic"], "cli_not_found")
+                self.assertEqual(process.wait(timeout=5), 0)
 
     def test_browser_frame_validation(self):
         payload = json.dumps({"type": "cancel"}).encode()

@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 
-from common import SessionError, chat_preferences, question_input
+from common import CONTEXT_CAPABILITIES, SessionError, chat_preferences, question_input
 from copilot_output import BrowserOutput
 from runtime import chat_environment, chat_root
 sys.path.insert(0,str(Path(__file__).resolve().parent/'experimental'))
@@ -293,7 +293,7 @@ def _run(first, read, send, executable, disconnected):
         return
     if first != {'type':'select_provider','provider':'claude'} or not valid_configuration(executable):
         send(type='error',message='Claude Code is unavailable in this helper.');return
-    send(type='provider_selected',provider='claude',attachment='utf8-text-v1',protocol='claude-ask-v4',consent='claude-cli-v2')
+    send(type='provider_selected',provider='claude',**CONTEXT_CAPABILITIES,protocol='claude-ask-v4',consent='claude-cli-v2')
     try:consent=read()
     except (OSError,ValueError,SessionError):consent=None
     settings = chat_preferences(consent.pop('settings', {})) if isinstance(consent, dict) else {}
@@ -334,7 +334,9 @@ def _run(first, read, send, executable, disconnected):
                 try:
                     frame=user_frame(message)
                     if parser.done:parser.next_turn()
-                except (SessionError,StreamError,UnicodeError):
+                except SessionError as error:
+                    send(type='done',status='failed',message=str(error));continue
+                except (StreamError,UnicodeError):
                     send(type='done',status='failed',message='Invalid Claude Code request.');continue
                 pending.extend(frame);active=True;deadline=time.monotonic()+180
             if active and time.monotonic()>=deadline:raise SessionError('Claude Code response timed out.')

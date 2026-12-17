@@ -86,11 +86,12 @@ test('reads model text beyond the viewport, preserving whitespace and the exact 
 });
 
 test('rejects oversized files without materializing them and accepts a bounded selection', () => {
-  const f = fixture('x'.repeat(25000) + 'end');
+  assert.equal(fixture('x'.repeat(120000)).read().text.length, 120000);
+  const f = fixture('x'.repeat(120000) + 'end');
   assert.equal(f.read().issue, "limit");
   assert.deepEqual(f.slices, []);
-  f.range.anchor = 25000;
-  f.range.head = 25003;
+  f.range.anchor = 120000;
+  f.range.head = 120003;
   assert.equal(f.read().text, 'end');
   assert.equal(fixture('').read().text, '');
 });
@@ -172,7 +173,12 @@ function editFixture(contents = 'prefix chosen suffix') {
 
 test('Overleaf edit captures only the selected slice and applies one exact CodeMirror transaction', () => {
   const f = editFixture();
-  assert.equal(f.edit('capture').text, 'chosen');
+  const captured = f.edit('capture');
+  assert.equal(captured.text, 'chosen');
+  assert.equal(captured.before, undefined);
+  const reference = f.edit('reference');
+  assert.equal(reference.before, 'prefix ');
+  assert.equal(reference.after, ' suffix');
   assert.equal(f.edit('verify').ok, true);
   assert.equal(f.dispatched.length, 0);
   const literal = '<b>\\TeX</b>\n  literal';
@@ -186,6 +192,22 @@ test('Overleaf edit captures only the selected slice and applies one exact CodeM
   assert.equal(f.dispatched.length, 1);
 });
 
+test('Large manuscripts allow only bounded selection edits and check the resulting length', () => {
+  const text = 'prefix chosen' + 'x'.repeat(119987);
+  const f = editFixture(text);
+  f.range.head = f.range.anchor;
+  assert.equal(f.edit('capture').issue, 'edit_limit');
+  f.range.head = 24008;
+  assert.equal(f.edit('capture').issue, 'edit_limit');
+  f.range.head = 13;
+  assert.equal(f.edit('capture').text, 'chosen');
+  assert.equal(f.edit('apply', 'too long').issue, 'replacement');
+  assert.equal(f.dispatched.length, 0);
+  assert.equal(f.edit('capture').text, 'chosen');
+  assert.equal(f.edit('apply', 'better').applied, true);
+  assert.equal(f.view.state.doc.sliceString(0, text.length), text.replace('chosen', 'better'));
+});
+
 test('Overleaf edit rejects read-only, noneditable, ambiguous, and oversized source states', () => {
   for (const [issue, mutate] of [
     ['read_only', f => f.view.state.readOnly = true],
@@ -193,7 +215,7 @@ test('Overleaf edit rejects read-only, noneditable, ambiguous, and oversized sou
     ['edit_mode', f => f.mode.editing = false],
     ['edit_mode', f => f.mode.available = false],
     ['edit_mode', f => f.mode.hidden = true],
-    ['edit_limit', f => f.view.state.doc = f.model('x'.repeat(24001))],
+    ['edit_limit', f => f.view.state.doc = f.model('x'.repeat(120001))],
   ]) {
     const f = editFixture();
     mutate(f);
@@ -214,6 +236,7 @@ test('Overleaf edit rejects changed range, file, view, model, or same-length uns
     const f = editFixture();
     assert.equal(f.edit('capture').text, 'chosen');
     mutate(f);
+    assert.equal(f.edit('reference').issue, 'stale');
     assert.equal(f.edit('verify').issue, 'stale');
     assert.equal(f.edit('apply', 'new').issue, 'stale');
     assert.equal(f.dispatched.length, 0);

@@ -12,7 +12,7 @@ import sys
 import tempfile
 import threading
 
-from common import SessionError
+from common import CONTEXT_CAPABILITIES, SessionError
 from codex import CodexLoginError, Session, read_rpc
 from runtime import chat_root, discover_provider, launch
 
@@ -116,14 +116,14 @@ def main():
         if first is None:
             return 0
         if first.get("type") == "capabilities":
-            capabilities = {"type": "capabilities", "attachment": "utf8-text-v1"}
+            capabilities = {"type": "capabilities", **CONTEXT_CAPABILITIES}
             provider = first.get("checkProvider")
             if provider in ("codex", "claude", "agy", "copilot") and not provider_path(args, provider):
                 capabilities["diagnostic"] = "cli_not_found"
             send_browser(**capabilities)
             return 0
         if first.get("type") == "hello":
-            send_browser(type="capabilities", attachment="utf8-text-v1")
+            send_browser(type="capabilities", **CONTEXT_CAPABILITIES)
             try:
                 first = read_message(sys.stdin.buffer.raw)
             except (ValueError, SessionError):
@@ -132,7 +132,7 @@ def main():
                 return 0
         elif first.get("type") == "ask":
             # Advertise on this chat connection, including attachment-free chats.
-            send_browser(type="capabilities", attachment="utf8-text-v1")
+            send_browser(type="capabilities", **CONTEXT_CAPABILITIES)
         if first.get("type") == "select_provider" or (first.get("type") == "models" and "provider" in first):
             provider = first.get("provider")
             providers = {"claude": ("Claude Code", "claude_demo"),

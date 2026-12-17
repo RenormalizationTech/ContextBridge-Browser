@@ -77,7 +77,7 @@ class RegisterCopyTests(unittest.TestCase):
                                timeout=5,env={'HOME':str(self.root),'TMPDIR':str(self.root),'PATH':'/usr/bin:/bin','LANG':'C'})
         self.assertEqual(process.returncode,0)
         size=struct.unpack('=I',process.stdout[:4])[0]
-        self.assertEqual(json.loads(process.stdout[4:4+size]),{'type':'capabilities','attachment':'utf8-text-v1'})
+        self.assertEqual(json.loads(process.stdout[4:4+size]),{'type':'capabilities','attachment':'utf8-text-v1','overleafLarge':True,'overleafReference':True})
         self.register()
         self.assertNotEqual(launcher.read_text(),old)
         self.assertEqual(len(list(releases.iterdir())),2)
@@ -165,7 +165,7 @@ class RegisterCopyTests(unittest.TestCase):
             self.assertTrue(select.select([p.stdout],[],[],5)[0])
             length=struct.unpack('=I',p.stdout.read(4))[0]
             self.assertEqual(json.loads(p.stdout.read(length)),{'type':'provider_selected','provider':'copilot',
-                             'attachment':'utf8-text-v1','consent':'copilot-cli-v2','protocol':'copilot-cli-acp-v2'})
+                             'attachment':'utf8-text-v1','overleafLarge':True,'overleafReference':True,'consent':'copilot-cli-v2','protocol':'copilot-cli-acp-v2'})
             self.assertFalse(marker.exists())
             p.stdin.close();self.assertEqual(p.wait(timeout=5),0);self.assertFalse(marker.exists())
         finally:

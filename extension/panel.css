@@ -198,6 +198,8 @@ article small { display: block; margin-top: 5px; color: var(--sub); font-size: 1
   font-size: 12px;
   padding: 0 2px 4px;
 }
+#reference-option label, #reference-preview summary { cursor: pointer; }
+#reference-text { max-height: 8em; white-space: pre-wrap; overflow: auto; overflow-wrap: anywhere; }
 #context-source { font-weight: 500; }
 #access-link, #context-expand {
   color: var(--green);
@@ -272,13 +274,13 @@ article small { display: block; margin-top: 5px; color: var(--sub); font-size: 1
   padding: 0 13px;
 }
 .controls button[aria-keyshortcuts]:enabled:hover { filter: brightness(1.1); }
-#send[aria-keyshortcuts] {
+#send[aria-keyshortcuts]:not([data-large="true"]) {
   width: 34px;
   padding: 0;
   font-size: 0;
   gap: 0;
 }
-#send[aria-keyshortcuts]::before {
+#send[aria-keyshortcuts]:not([data-large="true"])::before {
   content: "";
   width: 18px;
   height: 18px;

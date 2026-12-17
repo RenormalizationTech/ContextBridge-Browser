@@ -16,6 +16,8 @@ const colabTools = await import(`data:text/javascript;base64,${Buffer.from(colab
 const previewSource = await readFile(new URL('../extension/page-preview.js', import.meta.url), 'utf8');
 const mailSource = await readFile(new URL('../extension/mail-context.js', import.meta.url), 'utf8');
 const mailTools = await import(`data:text/javascript;base64,${Buffer.from(mailSource).toString('base64')}`);
+const tabChatsSource = (await readFile(new URL('../extension/tab-chats.js', import.meta.url), 'utf8'))
+  .replace('export class', 'class');
 const panelSource = (await readFile(new URL('../extension/panel.js', import.meta.url), 'utf8'))
   .replace(/^import .*;\n/gm, '');
 
@@ -36,6 +38,7 @@ function harness(modes, { enforceSiteAccess = false } = {}) {
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
     focus() {}
+    querySelector() { return null; }
   }
   const elements = new Map();
   const document = { querySelector(name) {
@@ -61,7 +64,7 @@ function harness(modes, { enforceSiteAccess = false } = {}) {
   const chrome = {
     windows: { getCurrent: async () => ({ id: 1 }) },
     tabs: { query: async () => [{ ...tab, url: !enforceSiteAccess || permitted() ? tab.url : undefined }],
-      onActivated: event(), onUpdated: event(), onReplaced: event(),
+      onActivated: event(), onUpdated: event(), onReplaced: event(), onRemoved: event(), onDetached: event(),
       connect: (tabId, options) => {
         const port = { tabId, options, onMessage: event(), onDisconnect: event(),
           disconnect() { this.disconnected = true; this.onDisconnect.fire(); } };
@@ -143,14 +146,16 @@ function harness(modes, { enforceSiteAccess = false } = {}) {
     runtime: { onMessage: event(), lastError: null,
       connectNative() {
         const mode = state.modes.shift();
+        const supportsSource = mode === 'large' || mode === 'edit';
+        const capabilities = {overleafLarge: supportsSource, overleafReference: supportsSource};
         const port = { onMessage: event(), onDisconnect: event(), sent: [],
-          disconnect() { this.onDisconnect.fire(); },
+          disconnect() { this.disconnected = true; this.onDisconnect.fire(); },
           postMessage(message) {
             this.sent.push(structuredClone(message));
             if (message.type === 'hello' && mode === 'old') queueMicrotask(() => this.onDisconnect.fire());
             if (message.type === 'hello' && mode !== 'old') {
               queueMicrotask(() => {
-                this.onMessage.fire({ type: 'capabilities', attachment: 'utf8-text-v1' });
+                this.onMessage.fire({ type: 'capabilities', attachment: 'utf8-text-v1', ...capabilities });
                 if (mode === 'disconnect-after-ack') this.onDisconnect.fire();
               });
             }
@@ -164,7 +169,7 @@ function harness(modes, { enforceSiteAccess = false } = {}) {
                   copilot: ['copilot-cli-acp-v2', 'copilot-cli-v2'],
                 }[message.provider];
                 this.onMessage.fire({
-                  type: 'provider_selected', provider: message.provider,
+                  type: 'provider_selected', provider: message.provider, ...capabilities,
                   attachment: mode === 'no-attachments' ? undefined : 'utf8-text-v1',
                   protocol: mode === 'old-claude' ? 'claude-page-v1' : protocol,
                   consent: mode === 'old-consent' ? 'legacy-consent' : consent,
@@ -187,14 +192,17 @@ function harness(modes, { enforceSiteAccess = false } = {}) {
               if (mode === 'disconnect-after-consent') this.onDisconnect.fire();
             });
             if (message.type === 'ask') queueMicrotask(() => {
-              if (mode !== 'old') this.onMessage.fire({ type: 'capabilities', attachment: 'utf8-text-v1' });
+              if (mode !== 'old') this.onMessage.fire({ type: 'capabilities', attachment: 'utf8-text-v1', ...capabilities });
+              if (mode === 'stream') return this.onMessage.fire({type:'delta', text:'Partial'});
               if (mode === 'edit') this.onMessage.fire({type: 'delta', text: '{"replacement":"after\\n  text"}'});
               this.onMessage.fire({ type: 'done', status: 'completed' });
             });
           } };
         state.ports.push(port); return port;
       } } };
-  const context = { document, chrome, providerError, formatReply() {}, ...fieldTools, ...mailTools, ...overleafTools, ...colabTools,
+  state.idle = new Map();
+  const context = { document, chrome, providerError, formatReply() {},
+    modelSnapshot: () => ({}), restoreModels() {}, ...fieldTools, ...mailTools, ...overleafTools, ...colabTools,
     crypto: {randomUUID: () => "token"}, navigator: {clipboard:{writeText: async text => {state.copied = text;}}},
     ...attachment, setSettingsBusy() {}, resetModels() {}, pendingModels() {}, refreshModelEfforts() {}, turnSettings: () => state.settings ?? {},
     loadModels: async () => { state.modelLoads++; }, installPreview: function installPreview() {}, previewChannel: 'fixture',
@@ -206,8 +214,14 @@ function harness(modes, { enforceSiteAccess = false } = {}) {
         return [handle];
       },
     },
-    URL, Date: {now: () => state.now?.() ?? Date.now()}, setTimeout, clearTimeout, TextEncoder, queueMicrotask };
-  vm.runInNewContext(panelSource, context);
+    URL, Date: {now: () => state.now?.() ?? Date.now()}, TextEncoder, queueMicrotask,
+    setTimeout(fn, ms) {
+      if (ms !== 900000) return setTimeout(fn, ms);
+      state.idle.set(fn, fn);
+      return fn;
+    },
+    clearTimeout(timer) { if (!state.idle.delete(timer)) clearTimeout(timer); } };
+  vm.runInNewContext(tabChatsSource + '\n' + panelSource, context);
   const file = { name: 'note.txt', size: 7, arrayBuffer: async () => Uint8Array.from(Buffer.from('fixture')).buffer };
   async function select(useProject = true) {
     if (useProject && el('#project-status').hidden) await el('#project-choose').events.click();
@@ -227,7 +241,7 @@ function harness(modes, { enforceSiteAccess = false } = {}) {
 }
 
 test('Manifest declares optional HTTP(S) access and defaults to the toolbar grant', async () => {
-  assert.equal(manifest.version, '0.2.2');
+  assert.equal(manifest.version, '0.3.0');
   assert.deepEqual(manifest.optional_host_permissions, ['http://*/*', 'https://*/*']);
   assert.equal(manifest.host_permissions, undefined);
   assert.ok(manifest.permissions.includes('activeTab'));
@@ -670,9 +684,12 @@ test('switch during provider negotiation and disconnect after consent never send
   }
 });
 
-test('Copilot tab and origin changes end the chat and require new consent', async () => {
-  const h=harness(['new','new','new']);h.el('#provider').value='copilot';await h.submit();
-  h.tab.id=2;h.chrome.tabs.onActivated.fire({windowId:1,tabId:2});await new Promise(resolve=>setImmediate(resolve));
+test('Copilot requires fresh consent in a new tab and after an origin change', async () => {
+  const h = harness(['new', 'new', 'new']);
+  h.el('#provider').value = 'copilot';
+  h.el('#provider').events.change();
+  await h.submit();
+  await activate(h, 2);
   await h.submit();
   assert.deepEqual(h.state.ports[1].sent.map(m => m.type), ['select_provider', 'consent', 'ask']);
   h.tab.url='https://other.test/';h.chrome.tabs.onUpdated.fire(2,{url:h.tab.url},h.tab);
@@ -923,6 +940,9 @@ test('Rich captures isolate provider history and a blocked capture cannot send p
   assert.equal(h.el('#transcript').children.length, entries + 2);
   assert.equal(h.state.ports.length, 4);
   assert.equal(h.state.ports[3].sent[0].page.source, 'page');
+  await activate(h, 2);
+  await activate(h, 1);
+  assert.equal(h.el('#transcript').children.length, 0);
 });
 
 test('New chat invalidates a capture still awaiting the page', async () => {
@@ -961,6 +981,42 @@ test('Overleaf Ask sends only previewed model text through the existing session'
   assert.doesNotMatch(JSON.stringify(request), /private-id|main\.tex/);
   assert.deepEqual(h.state.overleafCalls, ['overleaf-document', 'overleaf-document', 'overleaf-document']);
   assert.equal(h.el('#transcript').children.length, 4);
+});
+
+test('Large Overleaf Ask requires support, sends once per capture and rechecks follow-ups', async () => {
+  for (const provider of ['legacy', 'codex', 'claude', 'agy', 'copilot']) {
+    const h = harness([provider === 'legacy' ? 'new' : 'large']);
+    if (provider !== 'legacy') h.el('#provider').value = provider;
+    h.tab.url = 'https://www.overleaf.com/project/fixture';
+    h.state.overleafResults = {capture: {issue:'edit_limit'}};
+    const text = 'a'.repeat(86000);
+    h.state.overleafSnapshot = {docId:'doc', name:'main.tex', length:text.length, anchor:0, head:0, text};
+    await h.el('#field-capture').events.click();
+    assert.match(h.el('#context-source').textContent, /86,000 characters/);
+    assert.equal(h.el('#send').textContent, 'Send large source');
+    await h.submit();
+    const asks = () => h.state.ports[0].sent.filter(m => m.type === 'ask');
+    if (provider === 'legacy') {
+      assert.equal(asks().length, 0);
+      assert.match(h.el('#status').textContent, /Update/);
+      continue;
+    }
+    assert.equal(asks()[0].page.overleaf, true);
+    assert.equal(asks()[0].page.text, text);
+    await h.submit();
+    assert.match(asks()[1].page.text, /previously shared/);
+    h.state.overleafSnapshot = {...h.state.overleafSnapshot, text:'b'.repeat(86000)};
+    await h.submit();
+    assert.equal(asks().length, 2);
+    await h.el('#field-capture').events.click();
+    await h.submit();
+    assert.equal(asks()[2].page.text, h.state.overleafSnapshot.text);
+    const followUp = h.submit();
+    h.state.ports[0].disconnect();
+    await followUp;
+    assert.equal(h.state.ports.length, 1);
+    assert.equal(h.el('#send').textContent, 'Send large source');
+  }
 });
 
 test('Overleaf rejects a stale selection, active file, source text, or browser document before sending', async () => {
@@ -1012,6 +1068,65 @@ test('Overleaf revalidates after provider negotiation and before forwarding sour
   await h.submit();
   assert.match(h.el('#status').textContent, /Capture it again/);
   assert.deepEqual(h.state.ports[0].sent.map(message => message.type), ['select_provider', 'consent']);
+});
+
+test('Full-file reference is opt-in, reused only in Ask and excluded from the edit target', async () => {
+  const h = harness(['large', 'edit']);
+  h.tab.url = 'https://www.overleaf.com/project/fixture';
+  const before = '% private comment\n'.padEnd(80000, 'x');
+  const after = ' chosen again';
+  const snapshot = {docId:'fixture', name:'main.tex', length:before.length + 6 + after.length,
+    anchor:80006, head:80000, text:'chosen'};
+  h.state.overleafSnapshot = snapshot;
+  h.state.overleafResults = {reference:{...snapshot, before, after}};
+  await h.el('#field-capture').events.click();
+  const toggle = h.el('#include-source');
+  assert.equal(toggle.checked, false);
+  assert.equal(h.el('#reference-option').hidden, false);
+  toggle.checked = true;
+  await toggle.events.change();
+  assert.equal(h.el('#reference-text').textContent, before + 'chosen' + after);
+  await h.submit();
+  await h.submit();
+  const asks = h.state.ports[0].sent.filter(m => m.type === 'ask');
+  assert.equal(asks[0].page.before, before);
+  assert.equal(asks[0].page.after, after);
+  assert.equal(asks[1].page.before, undefined);
+  assert.equal(asks[1].page.text, 'chosen');
+  await h.submit(true);
+  const edit = h.state.ports[1].sent.find(m => m.type === 'ask');
+  assert.deepEqual(edit.page, asks[0].page);
+  assert.match(edit.question, /Only page.text/);
+  assert.equal(h.el('#edit-original').textContent, 'chosen');
+  await h.el('#edit-apply').events.click();
+  assert.deepEqual(h.state.overleafEditCalls.filter(([action]) => action === 'apply'),
+    [['apply', 'overleaf-document', 'after\n  text']]);
+  await h.el('#field-capture').events.click();
+  assert.equal(toggle.checked, false);
+  assert.equal(h.el('#reference-text').textContent, '');
+});
+
+test('Overleaf read-only reference rejects changed surroundings and unchecking sends selection alone', async () => {
+  const h = harness(['large']);
+  h.tab.url = 'https://overleaf.com/project/fixture';
+  const snapshot = {docId:'fixture', name:'main.tex', length:8, anchor:1, head:7, text:'chosen'};
+  h.state.overleafSnapshot = snapshot;
+  h.state.overleafResults = {capture:{issue:'read_only'}, reference:{...snapshot, before:'X', after:'Y'}};
+  await h.el('#field-capture').events.click();
+  const toggle = h.el('#include-source');
+  for (const checked of [true, false]) {
+    toggle.checked = checked;
+    await toggle.events.change();
+  }
+  await h.submit();
+  assert.deepEqual(h.state.ports[0].sent[0].page, {source:'field', origin:'https://overleaf.com',
+    title:'Overleaf TeX selection', text:'chosen'});
+  toggle.checked = true;
+  await toggle.events.change();
+  h.state.overleafResults.reference.before = 'Z';
+  await h.submit();
+  assert.equal(h.state.ports[0].sent.length, 1);
+  assert.match(h.el('#status').textContent, /Capture it again/);
 });
 
 test('Overleaf proposals use only the selected text and Apply routes once to the captured document', async () => {
@@ -1324,4 +1439,132 @@ test('Oversized mail context releases the thread but keeps the captured draft', 
   assert.equal(h.el('#reply-target').hidden, false);
   assert.equal(h.el('#reply-messages').children.length, 0);
   assert.equal(h.state.ports.length, 0);
+});
+
+async function activate(h, id, url = h.tab.url) {
+  Object.assign(h.tab, {id, url});
+  h.chrome.tabs.onActivated.fire({windowId: 1, tabId: id});
+  await flush();
+}
+
+test('A parked Ask keeps its provider but clears drafts, attachments and field targets', async () => {
+  const h = harness(['new', 'new']);
+  h.el('#provider').value = 'claude';
+  h.el('#provider').events.change();
+  await h.el('#field-capture').events.click();
+  await h.submit();
+  await h.select(false);
+  h.el('#question').value = 'private draft';
+  await activate(h, 2);
+  assert.equal(h.el('#provider').value, 'claude');
+  assert.equal(h.el('#question').value, '');
+  assert.equal(h.el('#attachment-info').hidden, true);
+  assert.equal(h.el('#transcript').children.length, 0);
+  h.el('#provider').value = 'codex';
+  h.el('#provider').events.change();
+  await h.submit();
+  await activate(h, 1);
+  assert.equal(h.el('#provider').value, 'claude');
+  assert.equal(h.el('#transcript').children.length, 2);
+  assert.equal(h.el('#send').disabled, true);
+  assert.equal(h.el('#attachment-info').hidden, true);
+  assert.match(h.el('#context-text').textContent, /Capture/);
+  await h.el('#field-capture').events.click();
+  await h.submit();
+  assert.deepEqual(h.state.ports[0].sent.map(m => m.type), ['select_provider', 'consent', 'ask', 'ask']);
+  await activate(h, 3);
+  assert.equal(h.el('#provider').value, 'codex');
+});
+
+test('Parked transcripts retain twenty exchanges, five chats and three open Ask connections', async () => {
+  const h = harness([]);
+  for (let i = 0; i < 21; i++) await h.submit();
+  await activate(h, 2);
+  await activate(h, 1);
+  assert.equal(h.el('#transcript').children.length, 40);
+  assert.match(h.el('#session-note').textContent, /Earlier messages/);
+  for (let id = 2; id <= 6; id++) {
+    await activate(h, id);
+    await h.submit();
+  }
+  assert.equal(h.state.ports.filter(p => !p.disconnected).length, 3);
+  await activate(h, 1);
+  assert.equal(h.el('#transcript').children.length, 0);
+  await activate(h, 2);
+  assert.equal(h.el('#transcript').children.length, 2);
+  assert.equal(h.el('#session-note').hidden, false);
+  const before = h.state.ports.length;
+  await h.submit();
+  assert.equal(h.state.ports.length, before + 1);
+  assert.equal(h.state.ports.at(-1).sent.length, 1);
+  assert.equal(h.el('#transcript').children.length, 2);
+});
+
+test('Idle expiration and background disconnect do not affect a different conversation', async () => {
+  const h = harness([]);
+  await h.submit();
+  const [expire] = h.state.idle.keys();
+  await activate(h, 2);
+  await h.submit();
+  expire();
+  assert.equal(h.state.ports[0].disconnected, true);
+  assert.equal(h.el('#session-note').hidden, true);
+  await activate(h, 1);
+  assert.equal(h.el('#session-note').hidden, false);
+  h.state.ports[1].onDisconnect.fire();
+  await activate(h, 2);
+  assert.equal(h.el('#session-note').hidden, false);
+  await h.submit();
+  const [activeExpiry] = h.state.idle.keys();
+  activeExpiry();
+  assert.equal(h.el('#session-note').hidden, false);
+});
+
+test('Switching during streaming retires the connection and isolates late frames', async () => {
+  const h = harness(['stream', 'new']);
+  await h.submit();
+  await activate(h, 2);
+  const old = h.state.ports[0];
+  assert.equal(old.disconnected, true);
+  await h.submit();
+  old.onMessage.fire({type:'delta', text:'late'});
+  old.onMessage.fire({type:'done', status:'completed'});
+  assert.equal(h.el('#transcript').children.length, 2);
+  await activate(h, 1);
+  assert.equal(h.el('#session-note').hidden, false);
+  assert.match(h.el('#transcript').children[1].children[1].children.join(''), /Stopped on tab switch/);
+});
+
+test('Closed, detached, replaced and permission-revoked tabs cannot restore a parked chat', async () => {
+  for (const discard of [
+    h => h.chrome.tabs.onRemoved.fire(1),
+    h => h.chrome.tabs.onDetached.fire(1),
+    h => h.chrome.tabs.onReplaced.fire(3, 1),
+    h => h.chrome.permissions.onRemoved.fire({origins: ['https://example.test/*']}),
+  ]) {
+    const h = harness([]);
+    await h.submit();
+    await activate(h, 2, 'https://other.test/');
+    discard(h);
+    await flush();
+    assert.equal(h.state.ports[0].disconnected, true);
+    await activate(h, 1, 'https://example.test/');
+    assert.equal(h.el('#transcript').children.length, 0);
+  }
+});
+
+test('A different project, notebook or mail route cannot inherit the previous chat', async () => {
+  for (const base of ['https://www.overleaf.com/project/', 'https://colab.research.google.com/drive/',
+    'https://mail.google.com/mail/u/0/#inbox/', 'https://outlook.office.com/mail/inbox/id/']) {
+    const h = harness([]);
+    h.tab.url = base + 'a';
+    h.state.captureField = () => ({kind:'Text', text:'Selection', pageSelection:true, selected:true});
+    if (base.includes('mail')) await h.el('#field-capture').events.click();
+    await h.submit();
+    assert.equal(h.el('#transcript').children.length, 2);
+    await activate(h, 2);
+    await activate(h, 1, base + 'b');
+    assert.equal(h.el('#transcript').children.length, 0);
+    assert.equal(h.state.ports[0].disconnected, true);
+  }
 });

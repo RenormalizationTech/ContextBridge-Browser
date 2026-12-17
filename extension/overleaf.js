@@ -20,9 +20,9 @@ const captureMessages = Object.freeze({
   hidden: "Overleaf CodeMirror view is hidden. Show the source pane in Code mode and capture again.",
   model: "Overleaf source model unavailable. Wait for the file to load, then capture again.",
   selection: "Overleaf selection is unavailable or has multiple ranges. Click in the Code editor or select one continuous range, then capture again.",
-  limit: "Overleaf context exceeds 24,000 characters. Select a shorter range and capture again.",
+  limit: "Overleaf source exceeds 120,000 characters. Select a shorter range and capture again.",
   text: "Overleaf returned unsupported source text. Try a different selection.",
-  edit_limit: "Overleaf field editing requires a full file of at most 24,000 characters, even for a selection.",
+  edit_limit: "Select up to 24,000 characters in a file of at most 120,000 characters to edit.",
   read_only: "Overleaf source is read-only or cannot be verified as editable.",
   edit_mode: "Overleaf Editing mode could not be confirmed. Use the editor’s Editing mode, then capture again.",
   stale: "The Overleaf file, editor, or selection changed. Capture it again.",
@@ -49,8 +49,9 @@ export function overleafEditorOperation(expectedURL, action = "read", token, rep
       !/^\/project\/[A-Za-z0-9_-]+\/?$/.test(location.pathname) ||
       (action !== "release" && document.visibilityState !== "visible")) return null;
 
-  const editing = ["capture", "verify", "apply", "release", "prepareRun", "run", "runStatus"].includes(action);
-  if (!["read", "diagnostics"].includes(action) && (!editing || typeof token !== "string" || !token)) return null;
+  const editing = (action === "reference" && Boolean(token)) ||
+    ["capture", "verify", "apply", "release", "prepareRun", "run", "runStatus"].includes(action);
+  if (!["read", "reference", "diagnostics"].includes(action) && (!editing || typeof token !== "string" || !token)) return null;
   const key = "__contextBridgeOverleafEdit";
   const pending = editing ? globalThis[key] : undefined;
   if (action === "release") {
@@ -130,13 +131,13 @@ export function overleafEditorOperation(expectedURL, action = "read", token, rep
         return { issue: "read_only" };
       }
       if (!editingMode()) return { issue: "edit_mode" };
-      if (length > 24000) return { issue: "edit_limit" };
     }
 
     const selected = anchor !== head;
     const from = selected ? Math.min(anchor, head) : 0;
     const to = selected ? Math.max(anchor, head) : length;
-    if (to - from > 24000) {
+    if (editing && (length > 120000 || to - from > 24000)) return { issue: "edit_limit" };
+    if (to - from > 120000) {
       return { issue: "limit" };
     }
     // Keep the full edit check local to the page. Only return the previewed slice.
@@ -177,6 +178,17 @@ export function overleafEditorOperation(expectedURL, action = "read", token, rep
       return { entries, filter: filter?.getAttribute("id") || filter?.getAttribute("aria-controls") || null };
     }
     const snapshot = { docId, name, length, anchor, head, text };
+    if (action === "reference") {
+      if (!selected || text.length > 24000 || length > 120000) return { issue: "limit" };
+      if (editing && !pending.matches({ view, doc, docId, name, anchor, head, original })) {
+        return { issue: "stale" };
+      }
+      const before = editing ? original.slice(0, from) : doc.sliceString(0, from);
+      const after = editing ? original.slice(to) : doc.sliceString(to, length);
+      if (before.length !== from || after.length !== length - to ||
+          !before.isWellFormed() || !after.isWellFormed()) return { issue: "text" };
+      return { ...snapshot, before, after };
+    }
     if (action === "diagnostics") {
       const result = diagnostics(pdfPane(), true);
       if (result.issue) return result;
@@ -360,7 +372,8 @@ export function overleafEditorOperation(expectedURL, action = "read", token, rep
         }
         return { state: "waiting" };
       }
-      if (typeof replacement !== "string" || replacement.length + length - (to - from) > 24000 ||
+      if (typeof replacement !== "string" || replacement.length > 24000 ||
+          replacement.length + length - (to - from) > 120000 ||
           !replacement.isWellFormed() || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(replacement)) {
         return { issue: "replacement" };
       }
