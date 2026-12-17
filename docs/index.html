@@ -42,11 +42,12 @@
 <section id="setup" class="split">
   <div><div class="tag">01 / Get started</div><h2>Set up once.</h2><p>You’ll need macOS, Python 3.9 or newer and one supported standalone CLI. Sign in to the CLI in your terminal first.</p></div>
   <ol>
-    <li><h3>Register the shared helper</h3><a href="https://github.com/RenormalizationTech/ContextBridge-Browser/archive/refs/tags/v0.3.1.zip">Download the v0.3.1 source ZIP</a> and extract it somewhere permanent. Double-click <b>Install.command</b>. Setup detects installed agents and registers one helper for Chrome and Edge. If macOS blocks the unsigned script, review the source and use the Terminal option below.
-      <details><summary>Prefer Terminal?</summary>Run this from the extracted folder.<pre>python3 -B native/register.py --install-helper-copy</pre></details>
+    <li><h3>Register the shared helper</h3><a href="https://github.com/RenormalizationTech/ContextBridge-Browser/archive/refs/tags/v0.3.1.zip">Download the v0.3.1 source ZIP</a> and extract it somewhere permanent. Open Terminal in the extracted folder containing <code>native/</code>. Run this once for Chrome and Edge.
+      <pre>python3 -B native/register.py --install-helper-copy</pre>
+      <p><b>macOS warning</b> — Finder may say “Apple could not verify” if you open the optional, unsigned <code>Install.command</code>. Dismiss the alert. The Terminal command above is sufficient. Only run code from a source you trust.</p>
     </li>
     <li><h3>Load the extension</h3>Open <code>chrome://extensions</code> or <code>edge://extensions</code>. Enable <b>Developer mode</b>, choose <b>Load unpacked</b> and select the extracted <code>extension/</code> folder.
-      <details><summary>Updates and removal</summary>After updating, rerun <b>Install.command</b> and reload the extension. To remove the helper for both browsers, run <b>Uninstall.command</b> and type <code>yes</code>. Remove the extension separately in each browser. Uninstall stops if a registration or launcher is unrecognized. Older or modified helper copies with a different file layout are left in place.</details>
+      <details><summary>Updates and removal</summary>After updating the files, repeat the command above to refresh the helper copy, then reload the extension. To remove the helper, close both panels and run <code>python3 -B native/register.py --uninstall</code> before deleting the folder. This removes the shared helper for both browsers without confirmation. Remove each browser extension separately.</details>
     </li>
     <li><h3>Try the example</h3>Click the extension icon on this page and choose your agent in the panel header. Select the passage below, confirm the preview says <b>Selection</b> and ask “Does this support a causal claim?” Your chosen provider receives the request when you send it.
       <blockquote>After one week, shaded plots retained 72% of the water added. Open plots retained 54%. The plots were observed without random assignment.</blockquote>

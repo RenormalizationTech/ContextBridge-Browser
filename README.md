@@ -7,7 +7,14 @@ Ask questions about a webpage or review a suggested edit without leaving your ta
 ## Try it
 
 1. On macOS, install Python 3.9+ and sign in to one supported standalone CLI. Extract the [v0.3.1 source ZIP](https://github.com/RenormalizationTech/ContextBridge-Browser/archive/refs/tags/v0.3.1.zip) to a folder you’ll keep.
-2. Double-click **Install.command**. It finds installed agents and registers one shared helper for Chrome and Edge. If macOS blocks the unsigned script, review the source and use [Terminal setup](GUIDE.md#terminal-setup).
+2. Open Terminal in the extracted folder containing `native/`. Run this once to register a shared helper for Chrome and Edge.
+
+   ```sh
+   python3 -B native/register.py --install-helper-copy
+   ```
+
+   **macOS warning** — Finder may say “Apple could not verify” when you open the optional, unsigned `Install.command`. You can dismiss the alert. The command above is sufficient. Only run code from a source you trust.
+
 3. Open `chrome://extensions` or `edge://extensions`. Enable **Developer mode**, choose **Load unpacked** and select the extracted `extension/` folder.
 4. On an ordinary webpage, click the extension icon, choose your agent in the panel header, highlight a paragraph and check the **Selection** preview. Ask “What evidence supports this claim?” and press **Send**.
 

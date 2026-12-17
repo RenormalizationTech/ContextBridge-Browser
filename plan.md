@@ -19,7 +19,7 @@ The product goal is to help users decide exactly what to share with an interacti
 
 - **Install.command** detects installed CLI agents and registers one shared helper copy. Terminal registration also supports automatic discovery without Codex.
 - **Uninstall.command** confirms removal of the shared helper. [Setup and removal instructions](GUIDE.md#installation)
-- Finder launch from a browser download remains unverified. The [Terminal option](GUIDE.md#terminal-setup) is available if macOS blocks the unsigned scripts. Python 3.9+ and one signed-in standalone CLI remain prerequisites.
+- Use [Terminal setup](GUIDE.md#installation) for downloaded ZIPs. The unsigned Finder scripts are optional. Python 3.9+ and one signed-in standalone CLI remain prerequisites.
 
 ## v0.3.0 — Tab conversations and Overleaf
 
@@ -37,7 +37,7 @@ This update adds no browser permissions. In v0.2.2, tab switches start a fresh c
 
 ## Current milestone and verification
 
-**v0.3.1 local checks.** 142 JavaScript and 276 Python tests passed, including the opt-in supervisor test. The sandbox smoke test and Chrome and Edge fixtures passed. An extracted local ZIP in a temporary home verified both registrations, repeat installation, discovery of a later CLI, cancellation and removal. Finder launch from a browser download remains unverified.
+**v0.3.1 local checks.** 142 JavaScript and 276 Python tests passed, including the opt-in supervisor test. The sandbox smoke test and Chrome and Edge fixtures passed. An extracted local ZIP in a temporary home verified both registrations, repeat installation, discovery of a later CLI, cancellation and removal. A user reported that Finder blocked the unsigned Install.command from the downloaded ZIP with an “Apple could not verify” warning.
 
 **v0.3.0 release checks.** All 142 JavaScript and 271 Python tests passed, including the opt-in macOS supervisor check. The sandbox smoke test passed. A clean offline build reproduced the bundled renderer, fonts and licenses byte for byte.
 

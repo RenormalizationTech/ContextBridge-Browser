@@ -5,12 +5,21 @@
 ## Installation
 
 1. On macOS, install Python 3.9+ and sign in to a supported standalone CLI. Extract the [v0.3.1 source ZIP](https://github.com/RenormalizationTech/ContextBridge-Browser/archive/refs/tags/v0.3.1.zip) somewhere permanent.
-2. Double-click **Install.command**. It detects installed agents and registers a private helper copy for both browsers under `~/Library/Application Support/ContextBridge Browser/`. It does not install agents or check sign-in. If macOS blocks the unsigned script, review the source and use [Terminal setup](#terminal-setup).
+2. Open Terminal in the extracted folder containing `native/`. Run this once to register a shared helper for Chrome and Edge.
+
+   ```sh
+   python3 -B native/register.py --install-helper-copy
+   ```
+
+   **macOS warning** — Finder may say “Apple could not verify” when you open the optional, unsigned `Install.command`. You can dismiss the alert. The command above is sufficient. Only run code from a source you trust.
+
 3. Open `chrome://extensions` or `edge://extensions`. Enable **Developer mode**, choose **Load unpacked** and select `extension/`. Keep that folder in place.
 
 ### Terminal setup
 
-Run one command from the repository root. Use `python3 -B native/register.py --install-helper-copy` for the same setup as **Install.command**. For development, `python3 -B native/register.py` runs the helper directly from the checkout.
+The recommended command copies the helper to `~/Library/Application Support/ContextBridge Browser/`. Keep the extracted folder for the unpacked extension and removal tools. Setup detects installed agents without installing them or checking sign-in.
+
+For development, run `python3 -B native/register.py` to use the helper directly from your checkout.
 
 The helper looks for `codex`, `claude`, `agy` and `copilot` on the PATH saved at registration and in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. A new chat can detect a CLI added to those directories later. For a new PATH, repeat setup from your terminal.
 
@@ -18,14 +27,16 @@ To specify a standalone executable, append `--codex`, `--claude`, `--agy` or `--
 
 ### Updates and removal
 
-- **Update** the files in place, repeat **Install.command** for a copied helper, then reload the extension and reopen the panel. Direct registrations use the checkout on the next connection. Re-register if you move it.
-- **Remove** the shared helper by closing both panels, opening **Uninstall.command** and typing `yes`. The terminal equivalent, `python3 -B native/register.py --uninstall`, runs without a prompt. It removes matching browser registrations, the launcher and recognized snapshots. Your agents, sign-ins and project files stay in place. Remove the extension separately in each browser. Uninstall stops if a registration or launcher is unrecognized. Older or modified helper copies with a different file layout are left in place.
+- **Update** the files in place, rerun `python3 -B native/register.py --install-helper-copy`, then reload the extension. A copied helper does not update automatically. Direct registrations use the checkout on the next connection.
+- **Remove** the shared helper before deleting the folder. Close both panels and run `python3 -B native/register.py --uninstall` from the extracted folder. **This runs without confirmation for both browsers.** Remove the extension separately in each browser.
+
+The optional `Uninstall.command` asks for confirmation and may trigger the same macOS warning. Both methods remove matching registrations, the launcher and recognized snapshots. They preserve CLI installations, sign-ins and project files. Removal stops for unrecognized registrations or launchers and leaves unknown snapshot layouts in place.
 
 ### Troubleshooting
 
 | Symptom | What to try |
 | --- | --- |
-| Setup script won’t open | Check that you trust the source and have Python 3.9+ installed. Use the terminal setup above if Finder blocks the unsigned script. |
+| Setup script won’t open | Check that Python 3.9+ is installed and use the [installation command](#installation). |
 | No access | On an HTTP or HTTPS page, click the extension toolbar icon. Browser settings pages are excluded. |
 | Helper missing or disconnected | Run registration again from the repository root, reload the unpacked extension and start a new chat. If macOS blocks the checkout, register with `--install-helper-copy`. |
 | CLI unavailable | Sign in from your terminal and pass the absolute path to a standalone executable. A shell alias or package wrapper may not work. |

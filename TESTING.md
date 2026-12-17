@@ -6,9 +6,9 @@
 
 Use a disposable macOS account with Python 3.9+ and one signed-in standalone CLI. Download and extract the ZIP through a browser to exercise Finder’s handling of an unsigned download.
 
-1. Double-click **Install.command**. Record any macOS prompt and confirm that setup lists the available CLI and both browsers. Repeat once.
+1. Run `python3 -B native/register.py --install-helper-copy` from the extracted folder. Confirm setup lists the available CLI and both browsers. Repeat once. Separately record any Finder warning for the optional unsigned scripts.
 2. Load the extracted `extension/` in Chrome and Edge. Choose the detected agent in each browser and ask about a harmless selection.
-3. Close both panels. Cancel **Uninstall.command** once and verify that the helper still works. Run it again and type `yes`. Verify that both browsers lose the helper and the CLI still works in Terminal. Remove the unpacked extensions separately.
+3. Close both panels. Run `python3 -B native/register.py --uninstall` from the extracted folder. It removes both registrations without confirmation. Verify that both browsers lose the helper and the CLI still works in Terminal. Remove the unpacked extensions separately.
 
 ## Browser checks
 
